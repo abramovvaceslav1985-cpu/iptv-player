@@ -19,6 +19,7 @@ import okhttp3.Request
 import okhttp3.Response
 import java.io.IOException
 import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
 
 class MainActivity : AppCompatActivity() {
 
@@ -49,12 +50,25 @@ class MainActivity : AppCompatActivity() {
         urlInput.setText(prefs.getString("last_url", ""))
 
         findViewById<Button>(R.id.btnLoad).setOnClickListener { loadPlaylist() }
+        findViewById<Button>(R.id.btnPickFile).setOnClickListener { openFilePicker() }
+
         urlInput.setOnEditorActionListener { _, actionId, _ ->
             if (actionId == EditorInfo.IME_ACTION_DONE) {
                 loadPlaylist()
                 true
             } else {
                 false
+            }
+        }
+
+        val lastFileUri = prefs.getString("last_file_uri", null)
+        if (!lastFileUri.isNullOrEmpty()) {
+            try {
+                val uri = Uri.parse(lastFileUri)
+                contentResolver.openInputStream(uri)?.close()
+                loadFromUri(uri)
+            } catch (e: Exception) {
+                // Файл стал недоступен (флешку вынули) — просто ждём действий пользователя
             }
         }
     }
@@ -81,16 +95,68 @@ class MainActivity : AppCompatActivity() {
                 val body = response.body?.string() ?: ""
                 runOnUiThread {
                     progressBar.visibility = View.GONE
-                    val parsed = M3UParser.parse(body)
-                    channels.clear()
-                    channels.addAll(parsed)
-                    adapter.notifyDataSetChanged()
-                    if (parsed.isEmpty()) {
-                        Toast.makeText(this@MainActivity, "Каналы не найдены - проверьте ссылку", Toast.LENGTH_LONG).show()
-                    }
+                    applyPlaylist(body)
                 }
             }
         })
+    }
+
+    private fun openFilePicker() {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT)
+        intent.addCategory(Intent.CATEGORY_OPENABLE)
+        intent.type = "*/*"
+        try {
+            startActivityForResult(intent, REQUEST_PICK_PLAYLIST)
+        } catch (e: Exception) {
+            Toast.makeText(this, "Файловый менеджер не найден — установите проводник из Google Play на ТВ", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQUEST_PICK_PLAYLIST && resultCode == RESULT_OK) {
+            val uri = data?.data ?: return
+            try {
+                contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            } catch (e: Exception) {
+                // Не критично: доступ может быть и без сохранения
+            }
+            getSharedPreferences("prefs", MODE_PRIVATE).edit().putString("last_file_uri", uri.toString()).apply()
+            loadFromUri(uri)
+        }
+    }
+
+    private fun loadFromUri(uri: Uri) {
+        progressBar.visibility = View.VISIBLE
+        thread {
+            var text: String? = null
+            var error: String? = null
+            try {
+                contentResolver.openInputStream(uri)?.bufferedReader()?.use { reader ->
+                    text = reader.readText()
+                }
+            } catch (e: Exception) {
+                error = e.message
+            }
+            runOnUiThread {
+                progressBar.visibility = View.GONE
+                if (text == null) {
+                    Toast.makeText(this@MainActivity, "Ошибка чтения файла: $error", Toast.LENGTH_LONG).show()
+                } else {
+                    applyPlaylist(text!!)
+                }
+            }
+        }
+    }
+
+    private fun applyPlaylist(body: String) {
+        val parsed = M3UParser.parse(body)
+        channels.clear()
+        channels.addAll(parsed)
+        adapter.notifyDataSetChanged()
+        if (parsed.isEmpty()) {
+            Toast.makeText(this@MainActivity, "Каналы не найдены — проверьте файл или ссылку", Toast.LENGTH_LONG).show()
+        }
     }
 
     private fun openChannel(channel: Channel) {
@@ -118,7 +184,7 @@ class MainActivity : AppCompatActivity() {
         try {
             startActivity(base)
         } catch (e: Exception) {
-            Toast.makeText(this, "Не найден плеер для UDP/RTP-ссылок - установите VLC", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, "Не найден проигрыватель для UDP/RTP-ссылок — установите VLC", Toast.LENGTH_LONG).show()
         }
     }
 
@@ -132,6 +198,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     companion object {
+        private const val REQUEST_PICK_PLAYLIST = 1001
         private val STREAM_EXTENSIONS = listOf(
             ".m3u8", ".mpd", ".ts", ".mp4", ".m4v", ".mkv", ".aac", ".flv", ".mp3", ".m3u"
         )
