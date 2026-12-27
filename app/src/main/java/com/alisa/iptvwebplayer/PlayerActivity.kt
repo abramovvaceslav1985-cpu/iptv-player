@@ -198,7 +198,8 @@ class PlayerActivity : AppCompatActivity() {
                 dialog.dismiss()
                 qualityLabel = options[which]
                 val builder = p.trackSelectionParameters.buildUpon().clearVideoSizeConstraints()
-                if (which > 0) builder.setMaxVideoHeight(sorted[which - 1])
+                if (which > 0) builder.setMaxVideoSize(Int.MAX_VALUE, sorted[which - 1])
+
                 p.trackSelectionParameters = builder.build()
                 updateTopBar()
                 Toast.makeText(this, "Качество: $qualityLabel", Toast.LENGTH_SHORT).show()
