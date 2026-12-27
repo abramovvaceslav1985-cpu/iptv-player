@@ -7,6 +7,6 @@
     android:layout_height="match_parent"
     android:background="@android:color/black"
     app:resize_mode="fit"
-    app:controller_show_timeout_ms="5000"
-    app:controller_hide_on_touch="true"
+    app:show_timeout="5000"
+    app:hide_on_touch="true"
     app:show_buffering="when_playing" />
