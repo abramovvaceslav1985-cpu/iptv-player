@@ -29,6 +29,7 @@ class PlayerActivity : AppCompatActivity() {
     private var urls: List<String> = emptyList()
     private var names: List<String> = emptyList()
     private var index = 0
+
     private var qualityLabel = "Авто"
 
     private val hideHandler = Handler(Looper.getMainLooper())
@@ -48,7 +49,7 @@ class PlayerActivity : AppCompatActivity() {
             return
         }
 
-        playerView = findViewById(R.id.playerView)
+        playerView = findViewById(R.id.PlayerView)
         topBar = findViewById(R.id.topBar)
         channelTitle = findViewById(R.id.channelTitle)
         btnQuality = findViewById(R.id.btnQuality)
@@ -163,15 +164,15 @@ class PlayerActivity : AppCompatActivity() {
     private fun showQualityMenu() {
         val p = player ?: return
         val heights = LinkedHashSet<Int>()
-        for (group in p.currentTracks.groups) {
-            if (group.type != C.TRACK_TYPE_VIDEO) continue
-            for (i in 0 until group.length) {
-                val format = group.getTrackFormat(i)
+        for (g in p.currentTracks.groups) {
+            if (g.type != C.TRACK_TYPE_VIDEO) continue
+            for (i in 0 until g.length) {
+                val format = g.getTrackFormat(i)
                 if (format.height > 0) heights.add(format.height)
             }
         }
         if (heights.isEmpty()) {
-            Toast.makeText(this, "Поток не сообщает варианты качества", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, "Поток не сообщает о вариантах качества", Toast.LENGTH_LONG).show()
             return
         }
         val sorted = heights.sortedDescending()
