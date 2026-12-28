@@ -46,6 +46,22 @@ class MainActivity : AppCompatActivity() {
         recyclerView.layoutManager = LinearLayoutManager(this)
         recyclerView.adapter = adapter
 
+        // Долгое нажатие на канале — меню удаления плейлиста
+        val gesture = android.view.GestureDetector(this,
+            object : android.view.GestureDetector.SimpleOnGestureListener() {
+                override fun onLongPress(e: android.view.MotionEvent) {
+                    val child = recyclerView.findChildViewUnder(e.x, e.y) ?: return
+                    val pos = recyclerView.getChildAdapterPosition(child)
+                    if (pos != RecyclerView.NO_POSITION) confirmDeletePlaylist()
+                }
+            })
+        recyclerView.addOnItemTouchListener(object : RecyclerView.SimpleOnItemTouchListener() {
+            override fun onInterceptTouchEvent(rv: RecyclerView, e: android.view.MotionEvent): Boolean {
+                gesture.onTouchEvent(e)
+                return false
+            }
+        })
+
         val prefs = getSharedPreferences("prefs", MODE_PRIVATE)
         urlInput.setText(prefs.getString("last_url", ""))
 
@@ -68,7 +84,7 @@ class MainActivity : AppCompatActivity() {
                 contentResolver.openInputStream(uri)?.close()
                 loadFromUri(uri)
             } catch (e: Exception) {
-                // Файл стал недоступен (флешку вынули) — просто ждём действий пользователя
+                // Файл стал недоступен (флешку вынули) – просто ждём действий пользователя
             }
         }
     }
@@ -108,7 +124,7 @@ class MainActivity : AppCompatActivity() {
         try {
             startActivityForResult(intent, REQUEST_PICK_PLAYLIST)
         } catch (e: Exception) {
-            Toast.makeText(this, "Файловый менеджер не найден — установите проводник из Google Play на ТВ", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, "Файловый менеджер не найден – установите проводник из Google Play на ТВ", Toast.LENGTH_LONG).show()
         }
     }
 
@@ -155,8 +171,28 @@ class MainActivity : AppCompatActivity() {
         channels.addAll(parsed)
         adapter.notifyDataSetChanged()
         if (parsed.isEmpty()) {
-            Toast.makeText(this@MainActivity, "Каналы не найдены — проверьте файл или ссылку", Toast.LENGTH_LONG).show()
+            Toast.makeText(this@MainActivity, "Каналы не найдены – проверьте файл или ссылку", Toast.LENGTH_LONG).show()
         }
+    }
+
+    private fun confirmDeletePlaylist() {
+        androidx.appcompat.app.AlertDialog.Builder(this)
+            .setTitle("Удалить плейлист?")
+            .setMessage("Список каналов будет очищен, сохранённая ссылка удалена.")
+            .setPositiveButton("Удалить") { _, _ -> deletePlaylist() }
+            .setNegativeButton("Отмена", null)
+            .show()
+    }
+
+    private fun deletePlaylist() {
+        channels.clear()
+        adapter.notifyDataSetChanged()
+        getSharedPreferences("prefs", MODE_PRIVATE).edit()
+            .remove("last_url")
+            .remove("last_file_uri")
+            .apply()
+        urlInput.setText("")
+        Toast.makeText(this, "Плейлист удалён", Toast.LENGTH_SHORT).show()
     }
 
     private fun openChannel(channel: Channel) {
@@ -184,7 +220,7 @@ class MainActivity : AppCompatActivity() {
         try {
             startActivity(base)
         } catch (e: Exception) {
-            Toast.makeText(this, "Не найден проигрыватель для UDP/RTP-ссылок — установите VLC", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, "Не найден проигрыватель для UDP/RTP-ссылок – установите VLC", Toast.LENGTH_LONG).show()
         }
     }
 
@@ -215,3 +251,6 @@ class MainActivity : AppCompatActivity() {
         }
     }
 }
+
+      
+  
