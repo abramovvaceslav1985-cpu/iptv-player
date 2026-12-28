@@ -31,6 +31,7 @@ class PlayerActivity : AppCompatActivity() {
     private var index = 0
 
     private var qualityLabel = "Авто"
+    private var retryCount = 0
 
     private val hideHandler = Handler(Looper.getMainLooper())
     private val hideRunnable = Runnable { hideOverlays() }
@@ -42,12 +43,6 @@ class PlayerActivity : AppCompatActivity() {
         intent.getStringArrayListExtra("urls")?.let { urls = it }
         intent.getStringArrayListExtra("names")?.let { names = it }
         index = intent.getIntExtra("index", 0)
-        val url = intent.getStringExtra("url") ?: urls.getOrNull(index)
-
-        if (url.isNullOrBlank()) {
-            finish()
-            return
-        }
 
         playerView = findViewById(R.id.PlayerView)
         topBar = findViewById(R.id.topBar)
@@ -62,25 +57,42 @@ class PlayerActivity : AppCompatActivity() {
         playerView.controllerShowTimeoutMs = 4000
         playerView.controllerHideOnTouch = false
 
-        player = ExoPlayer.Builder(this).build()
-        playerView.player = player
-        player?.addListener(object : Player.Listener {
-            override fun onPlayerError(error: PlaybackException) {
-                Toast.makeText(
-                    this@PlayerActivity,
-                    "Ошибка воспроизведения: " + error.errorCodeName,
-                    Toast.LENGTH_LONG
-                ).show()
-            }
-        })
-
-        playCurrent(url)
         updateTopBar()
         showOverlays()
     }
 
+    override fun onStart() {
+        super.onStart()
+        if (player == null) {
+            player = ExoPlayer.Builder(this).build()
+            playerView.player = player
+            player?.addListener(object : Player.Listener {
+                override fun onPlayerError(error: PlaybackException) {
+                    if (retryCount < 3) {
+                        retryCount++
+                        player?.seekToDefaultPosition()
+                        player?.prepare()
+                        Toast.makeText(this@PlayerActivity,
+                            "Переподключение ($retryCount из 3)…", Toast.LENGTH_SHORT).show()
+                    } else {
+                        Toast.makeText(this@PlayerActivity,
+                            "Не удалось воспроизвести канал: " + error.errorCodeName,
+                            Toast.LENGTH_LONG).show()
+                    }
+                }
+            })
+            playCurrent(currentUrl())
+        }
+    }
+
+    private fun currentUrl(): String? {
+        val fromIntent = intent.getStringExtra("url")
+        return if (!fromIntent.isNullOrBlank()) fromIntent else urls.getOrNull(index)
+    }
+
     private fun playCurrent(url: String) {
         val p = player ?: return
+        retryCount = 0
         val builder = MediaItem.Builder().setUri(url)
         names.getOrNull(index)?.let { name ->
             builder.setMediaMetadata(MediaMetadata.Builder().setTitle(name).build())
@@ -102,7 +114,8 @@ class PlayerActivity : AppCompatActivity() {
     }
 
     private fun updateTopBar() {
-        channelTitle.text = names.getOrNull(index) ?: "Канал ${index + 1}"
+        channelTitle.text = names.getOrNull(index)
+            ?: if (index >= 0) "Канал ${index + 1}" else "Веб-канал"
         btnQuality.text = "Качество: $qualityLabel"
     }
 
@@ -212,11 +225,6 @@ class PlayerActivity : AppCompatActivity() {
     override fun onStop() {
         super.onStop()
         hideHandler.removeCallbacks(hideRunnable)
-        player?.playWhenReady = false
-    }
-
-    override fun onDestroy() {
-        super.onDestroy()
         player?.release()
         player = null
     }
