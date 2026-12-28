@@ -90,7 +90,8 @@ class PlayerActivity : AppCompatActivity() {
         return if (!fromIntent.isNullOrBlank()) fromIntent else urls.getOrNull(index)
     }
 
-    private fun playCurrent(url: String) {
+    private fun playCurrent(url: String?) {
+        if (url.isNullOrBlank()) return
         val p = player ?: return
         retryCount = 0
         val builder = MediaItem.Builder().setUri(url)
