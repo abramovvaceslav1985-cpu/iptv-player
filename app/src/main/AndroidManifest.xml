@@ -31,6 +31,8 @@
             </intent-filter>
         </activity>
 
+        <activity android:name=".PlaylistsActivity" />
+
         <activity
             android:name=".PlayerActivity"
             android:exported="false"
@@ -41,5 +43,6 @@
             android:exported="false"
             android:hardwareAccelerated="true"
             android:screenOrientation="landscape" />
+
     </application>
 </manifest>
