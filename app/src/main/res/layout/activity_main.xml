@@ -3,41 +3,38 @@
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:orientation="vertical"
-    android:padding="16dp"
-    android:background="#101418">
+    android:padding="24dp"
+    android:background="#FF121212">
 
     <TextView
-        android:layout_width="match_parent"
+        android:id="@+id/titleMain"
+        android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:text="IPTV Плеер"
-        android:textColor="#FFFFFF"
-        android:textSize="22sp"
+        android:textSize="28sp"
         android:textStyle="bold"
-        android:layout_marginBottom="12dp" />
+        android:textColor="#FFFFFFFF"
+        android:layout_marginBottom="24dp" />
 
     <EditText
         android:id="@+id/urlInput"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:hint="Ссылка на плейлист (M3U)"
-        android:imeOptions="actionDone"
+        android:hint="Ссылка на плейлист (m3u)"
         android:inputType="textUri"
-        android:maxLines="1"
-        android:textColor="#FFFFFF"
-        android:textColorHint="#8899A6" />
+        android:maxLines="1" />
 
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:orientation="horizontal"
-        android:layout_marginTop="8dp">
+        android:layout_marginTop="16dp">
 
         <Button
             android:id="@+id/btnLoad"
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
-            android:layout_marginEnd="8dp"
             android:text="Загрузить" />
 
         <Button
@@ -45,20 +42,28 @@
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
+            android:layout_marginStart="12dp"
             android:text="Выбрать файл" />
     </LinearLayout>
+
+    <Button
+        android:id="@+id/btnPlaylists"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="12dp"
+        android:text="Плейлисты" />
 
     <ProgressBar
         android:id="@+id/progressBar"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:layout_gravity="center_horizontal"
-        android:layout_marginTop="12dp"
+        android:layout_marginTop="16dp"
         android:visibility="gone" />
 
     <androidx.recyclerview.widget.RecyclerView
-        android:id="@+id/recyclerChannels"
+        android:id="@+id/recyclerViewChannels"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
-        android:layout_marginTop="8dp" />
+        android:layout_marginTop="16dp" />
 </LinearLayout>
