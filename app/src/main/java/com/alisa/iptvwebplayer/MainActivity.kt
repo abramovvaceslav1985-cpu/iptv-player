@@ -40,7 +40,7 @@ class MainActivity : AppCompatActivity() {
 
         urlInput = findViewById(R.id.urlInput)
         progressBar = findViewById(R.id.progressBar)
-        recyclerView = findViewById(R.id.recyclerChannels)
+        recyclerView = findViewById(R.id.recyclerViewChannels)
 
         adapter = ChannelAdapter(channels) { channel -> openChannel(channel) }
         recyclerView.layoutManager = LinearLayoutManager(this)
@@ -68,6 +68,11 @@ class MainActivity : AppCompatActivity() {
         findViewById<Button>(R.id.btnLoad).setOnClickListener { loadPlaylist() }
         findViewById<Button>(R.id.btnPickFile).setOnClickListener { openFilePicker() }
 
+        // Кнопка «Плейлисты» — переход на экран управления плейлистами
+        findViewById<Button>(R.id.btnPlaylists).setOnClickListener {
+            startActivity(Intent(this, PlaylistsActivity::class.java))
+        }
+
         urlInput.setOnEditorActionListener { _, actionId, _ ->
             if (actionId == EditorInfo.IME_ACTION_DONE) {
                 loadPlaylist()
@@ -84,7 +89,37 @@ class MainActivity : AppCompatActivity() {
                 contentResolver.openInputStream(uri)?.close()
                 loadFromUri(uri)
             } catch (e: Exception) {
-                // Файл стал недоступен (флешку вынули) – просто ждём действий пользователя
+                // Файл стал недоступен (флешку вынули) - просто ждём действий пользователя
+            }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        // Если плейлист изменили на экране «Плейлисты» — перезагружаем список каналов
+        val prefs = getSharedPreferences("prefs", MODE_PRIVATE)
+        if (prefs.getBoolean("playlist_changed", false)) {
+            prefs.edit().putBoolean("playlist_changed", false).apply()
+
+            val lastFileUri = prefs.getString("last_file_uri", null)
+            if (!lastFileUri.isNullOrEmpty()) {
+                try {
+                    val uri = Uri.parse(lastFileUri)
+                    contentResolver.openInputStream(uri)?.close()
+                    loadFromUri(uri)
+                } catch (e: Exception) {
+                    channels.clear()
+                    adapter.notifyDataSetChanged()
+                }
+            } else {
+                val lastUrl = prefs.getString("last_url", null)
+                if (!lastUrl.isNullOrEmpty()) {
+                    urlInput.setText(lastUrl)
+                    loadPlaylist()
+                } else {
+                    channels.clear()
+                    adapter.notifyDataSetChanged()
+                }
             }
         }
     }
@@ -95,9 +130,11 @@ class MainActivity : AppCompatActivity() {
             Toast.makeText(this, "Введите ссылку на плейлист", Toast.LENGTH_SHORT).show()
             return
         }
+
         val url = if (raw.startsWith("http") || raw.startsWith("content://")) raw else "https://" + raw
         getSharedPreferences("prefs", MODE_PRIVATE).edit().putString("last_url", url).apply()
         progressBar.visibility = View.VISIBLE
+
         val request = Request.Builder().url(url).build()
         client.newCall(request).enqueue(object : Callback {
             override fun onFailure(call: Call, e: IOException) {
@@ -241,7 +278,7 @@ class MainActivity : AppCompatActivity() {
 
         fun isDirectStream(url: String): Boolean {
             val u = url.trim().lowercase()
-            if (u.startsWith("rtsp:")) return true
+            if (u.startsWith("rtsp")) return true
             if (!u.startsWith("http")) return false
             val path = u.substringBefore('?').substringBefore('#')
             val query = u.substringAfter('?', "")
@@ -251,6 +288,3 @@ class MainActivity : AppCompatActivity() {
         }
     }
 }
-
-      
-  
