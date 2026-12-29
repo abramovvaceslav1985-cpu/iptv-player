@@ -49,7 +49,7 @@ class PlayerActivity : AppCompatActivity() {
     private fun playCurrent(url: String?) {
         if (url.isNullOrBlank()) return
 
-        // Псевдо-ссылка: каналу нужен свежий токен — снова через перехватчик
+        // Psевдо-ссылка: каналу нужен свежий токен - снова через перехватчик
         if (url.startsWith("limehd://", true)) {
             val i = Intent(this, WebViewActivity::class.java)
                 .putExtra("url", url)
@@ -68,35 +68,36 @@ class PlayerActivity : AppCompatActivity() {
         }
         errorView.visibility = View.GONE
 
-        val p = player ?: createPlayer().also { player = it }
-        p.stop()
-        p.clearMediaItems()
-
-        val factory = DefaultHttpDataSource.Factory()
-            .setAllowCrossProtocolRedirects(true)
-            .setConnectTimeoutMs(15000)
-            .setReadTimeoutMs(30000)
-        if (userAgent.isNotEmpty()) factory.setUserAgent(userAgent)
         val headers = mutableMapOf<String, String>()
         if (referer.isNotEmpty()) headers["Referer"] = referer
         if (cookies.isNotEmpty()) headers["Cookie"] = cookies
-        if (headers.isNotEmpty()) factory.setDefaultRequestProperties(headers)
 
-        p.setMediaSourceFactory(DefaultMediaSourceFactory(factory))
+        val dataSourceFactory = DefaultHttpDataSource.Factory()
+            .setAllowCrossProtocolRedirects(true)
+            .setConnectTimeoutMs(15000)
+            .setReadTimeoutMs(30000)
+        if (userAgent.isNotEmpty()) dataSourceFactory.setUserAgent(userAgent)
+        if (headers.isNotEmpty()) dataSourceFactory.setDefaultRequestProperties(headers)
+
+        val p = player ?: createPlayer(dataSourceFactory).also { player = it }
+        p.stop()
+        p.clearMediaItems()
         p.setMediaItem(MediaItem.fromUri(url))
         p.prepare()
         p.playWhenReady = true
     }
 
-    private fun createPlayer(): ExoPlayer {
-        val p = ExoPlayer.Builder(this).build()
+    private fun createPlayer(dataSourceFactory: DefaultHttpDataSource.Factory): ExoPlayer {
+        val p = ExoPlayer.Builder(this)
+            .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
+            .build()
         val playerView = findViewById<PlayerView>(R.id.playerView)
         playerView.player = p
         p.addListener(object : Player.Listener {
             override fun onPlayerError(error: PlaybackException) {
                 runOnUiThread {
                     errorView.visibility = View.VISIBLE
-                    errorView.text = "Ошибка воспроизведения: ${error.errorCodeName}"
+                    errorView.text = "Ошибка воспроизведения: " + (error.message ?: "неизвестная ошибка")
                 }
             }
         })
