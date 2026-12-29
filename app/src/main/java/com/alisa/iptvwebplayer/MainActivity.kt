@@ -46,7 +46,7 @@ class MainActivity : AppCompatActivity() {
         recyclerView.layoutManager = LinearLayoutManager(this)
         recyclerView.adapter = adapter
 
-        // Долгое нажатие на канале — меню удаления плейлиста
+        // Долгое нажатие на канале - меню удаления плейлиста
         val gesture = android.view.GestureDetector(this,
             object : android.view.GestureDetector.SimpleOnGestureListener() {
                 override fun onLongPress(e: android.view.MotionEvent) {
@@ -68,7 +68,7 @@ class MainActivity : AppCompatActivity() {
         findViewById<Button>(R.id.btnLoad).setOnClickListener { loadPlaylist() }
         findViewById<Button>(R.id.btnPickFile).setOnClickListener { openFilePicker() }
 
-        // Кнопка «Плейлисты» — переход на экран управления плейлистами
+        // Кнопка "Плейлисты" - переход на экран управления плейлистами
         findViewById<Button>(R.id.btnPlaylists).setOnClickListener {
             startActivity(Intent(this, PlaylistsActivity::class.java))
         }
@@ -96,7 +96,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
-        // Если плейлист изменили на экране «Плейлисты» — перезагружаем список каналов
+        // Если плейлист изменили на экране "Плейлисты" - перезагружаем список каналов
         val prefs = getSharedPreferences("prefs", MODE_PRIVATE)
         if (prefs.getBoolean("playlist_changed", false)) {
             prefs.edit().putBoolean("playlist_changed", false).apply()
@@ -161,7 +161,7 @@ class MainActivity : AppCompatActivity() {
         try {
             startActivityForResult(intent, REQUEST_PICK_PLAYLIST)
         } catch (e: Exception) {
-            Toast.makeText(this, "Файловый менеджер не найден – установите проводник из Google Play на ТВ", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, "Файловый менеджер не найден - установите проводник из Google Play на ТВ", Toast.LENGTH_LONG).show()
         }
     }
 
@@ -208,7 +208,7 @@ class MainActivity : AppCompatActivity() {
         channels.addAll(parsed)
         adapter.notifyDataSetChanged()
         if (parsed.isEmpty()) {
-            Toast.makeText(this@MainActivity, "Каналы не найдены – проверьте файл или ссылку", Toast.LENGTH_LONG).show()
+            Toast.makeText(this@MainActivity, "Каналы не найдены - проверьте файл или ссылку", Toast.LENGTH_LONG).show()
         }
     }
 
@@ -244,7 +244,13 @@ class MainActivity : AppCompatActivity() {
                 .putStringArrayListExtra("names", ArrayList(channels.map { it.name }))
             startActivity(intent)
         } else {
-            startActivity(Intent(this, WebViewActivity::class.java).putExtra("url", url))
+            // WebView-канал: передаём весь список, чтобы переключение каналов работало и там
+            val intent = Intent(this, WebViewActivity::class.java)
+                .putExtra("url", url)
+                .putExtra("index", channels.indexOf(channel))
+                .putStringArrayListExtra("urls", ArrayList(channels.map { it.url }))
+                .putStringArrayListExtra("names", ArrayList(channels.map { it.name }))
+            startActivity(intent)
         }
     }
 
@@ -257,7 +263,7 @@ class MainActivity : AppCompatActivity() {
         try {
             startActivity(base)
         } catch (e: Exception) {
-            Toast.makeText(this, "Не найден проигрыватель для UDP/RTP-ссылок – установите VLC", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, "Не найден проигрыватель для UDP/RTP-ссылок - установите VLC", Toast.LENGTH_LONG).show()
         }
     }
 
