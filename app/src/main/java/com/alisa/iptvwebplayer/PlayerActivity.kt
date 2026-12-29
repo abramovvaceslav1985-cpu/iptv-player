@@ -15,7 +15,9 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
 
 class PlayerActivity : AppCompatActivity() {
@@ -30,6 +32,9 @@ class PlayerActivity : AppCompatActivity() {
     private var names: List<String> = emptyList()
     private var index = 0
 
+    // Заголовки и куки, пришедшие от WebViewActivity (нужны для Lime HD и подобных)
+    private var httpHeaders: Map<String, String> = emptyMap()
+
     private var qualityLabel = "Авто"
     private var retryCount = 0
 
@@ -43,6 +48,13 @@ class PlayerActivity : AppCompatActivity() {
         intent.getStringArrayListExtra("urls")?.let { urls = it }
         intent.getStringArrayListExtra("names")?.let { names = it }
         index = intent.getIntExtra("index", 0)
+
+        // Собираем заголовки для запроса потока
+        val headers = mutableMapOf<String, String>()
+        intent.getStringExtra("user_agent")?.let { headers["User-Agent"] = it }
+        intent.getStringExtra("referer")?.takeIf { it.isNotBlank() }?.let { headers["Referer"] = it }
+        intent.getStringExtra("cookies")?.takeIf { it.isNotBlank() }?.let { headers["Cookie"] = it }
+        httpHeaders = headers
 
         playerView = findViewById(R.id.PlayerView)
         topBar = findViewById(R.id.topBar)
@@ -64,7 +76,16 @@ class PlayerActivity : AppCompatActivity() {
     override fun onStart() {
         super.onStart()
         if (player == null) {
-            player = ExoPlayer.Builder(this).build()
+            // HTTP-источник с нашими заголовками: куки сессии Lime HD уходят вместе с запросом
+            val factory = DefaultHttpDataSource.Factory()
+                .setAllowCrossProtocolRedirects(true)
+                .setConnectTimeoutMs(10_000)
+                .setReadTimeoutMs(15_000)
+                .setDefaultRequestProperties(httpHeaders)
+
+            player = ExoPlayer.Builder(this)
+                .setMediaSourceFactory(DefaultMediaSourceFactory(factory))
+                .build()
             playerView.player = player
             player?.addListener(object : Player.Listener {
                 override fun onPlayerError(error: PlaybackException) {
@@ -73,7 +94,7 @@ class PlayerActivity : AppCompatActivity() {
                         player?.seekToDefaultPosition()
                         player?.prepare()
                         Toast.makeText(this@PlayerActivity,
-                            "Переподключение ($retryCount из 3)…", Toast.LENGTH_SHORT).show()
+                            "Переподключение ($retryCount из 3)...", Toast.LENGTH_SHORT).show()
                     } else {
                         Toast.makeText(this@PlayerActivity,
                             "Не удалось воспроизвести канал: " + error.errorCodeName,
@@ -92,6 +113,14 @@ class PlayerActivity : AppCompatActivity() {
 
     private fun playCurrent(url: String?) {
         if (url.isNullOrBlank()) return
+
+        // Псевдо-ссылка: каналу нужен свежий токен - снова через перехватчик
+        if (url.startsWith("limehd://", true)) {
+            startActivity(Intent(this, WebViewActivity::class.java).putExtra("url", url))
+            finish()
+            return
+        }
+
         val p = player ?: return
         retryCount = 0
         val builder = MediaItem.Builder().setUri(url)
@@ -230,3 +259,7 @@ class PlayerActivity : AppCompatActivity() {
         player = null
     }
 }
+
+
+  
+   
