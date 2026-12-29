@@ -2,6 +2,9 @@ package com.alisa.iptvwebplayer
 
 import android.content.Intent
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.webkit.CookieManager
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
@@ -12,6 +15,9 @@ class WebViewActivity : AppCompatActivity() {
 
     private lateinit var webView: WebView
     private var streamFound = false
+    private val handler = Handler(Looper.getMainLooper())
+    private var pendingUrl: String? = null
+    private var pendingHeaders: MutableMap<String, String> = mutableMapOf()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -19,9 +25,14 @@ class WebViewActivity : AppCompatActivity() {
         webView = WebView(this)
         setContentView(webView)
 
+        CookieManager.getInstance().setAcceptCookie(true)
+        CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true)
+
         webView.settings.javaScriptEnabled = true
         webView.settings.domStorageEnabled = true
         webView.settings.mediaPlaybackRequiresUserGesture = false
+        webView.settings.userAgentString =
+            "Mozilla/5.0 (Linux; Android 12) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Mobile Safari/537.36"
 
         webView.webViewClient = object : WebViewClient() {
 
@@ -32,26 +43,64 @@ class WebViewActivity : AppCompatActivity() {
                 val url = request.url.toString()
                 val low = url.lowercase()
 
-                if (!streamFound && (low.contains(".m3u8") || low.contains(".mpd"))) {
+                // Ловим только плейлист, не сегменты потока
+                val isPlaylist = low.contains(".m3u8") && !low.contains(".ts") ||
+                        low.contains(".mpd")
+                if (!streamFound && isPlaylist) {
                     streamFound = true
-                    runOnUiThread { playStream(url) }
+                    // Заголовки запроса нужны для потоков с проверкой Referer
+                    val headers = HashMap(request.requestHeaders)
+                    runOnUiThread { playStream(url, headers) }
                 }
                 return super.shouldInterceptRequest(view, request)
             }
         }
 
-        val target = intent.getStringExtra("url") ?: "https://fonmusic.ru"
+        var target = intent.getStringExtra("url") ?: "https://fonmusic.ru"
+
+        // Псевдо-ссылки из плейлиста превращаем в адреса сайтов
+        if (target.startsWith("limehd://", true)) {
+            val slug = target.removePrefix("limehd://").trimStart('/')
+            target = "https://limehd.tv/channel/$slug"
+        }
+
         webView.loadUrl(target)
+
+        // 20 секунд на поиск потока - потом честно выходим
+        handler.postDelayed({
+            if (!streamFound && !isFinishing) {
+                android.widget.Toast.makeText(
+                    this, "Поток не найден. Убедитесь, что вы вошли в аккаунт на сайте.",
+                    android.widget.Toast.LENGTH_LONG
+                ).show()
+                finish()
+            }
+        }, 20_000)
     }
 
-    private fun playStream(url: String) {
+    private fun playStream(url: String, headers: Map<String, String>) {
+        // Куки сессии - обязательны для Lime HD: поток привязан к аккаунту
+        val cookies = CookieManager.getInstance().getCookie("https://limehd.tv") ?: ""
         val i = Intent(this, PlayerActivity::class.java)
         i.putExtra("url", url)
+        i.putExtra("referer", headers["Referer"] ?: webView.url ?: "")
+        i.putExtra("user_agent", webView.settings.userAgentString)
+        if (cookies.isNotEmpty()) i.putExtra("cookies", cookies)
+        // Передаём список каналов - кнопки prev/next продолжат работать
+        intent.getStringArrayListExtra("urls")?.let { i.putStringArrayListExtra("urls", it) }
+        intent.getStringArrayListExtra("names")?.let { i.putStringArrayListExtra("names", it) }
+        i.putExtra("index", intent.getIntExtra("index", 0))
         startActivity(i)
         finish()
     }
 
     override fun onBackPressed() {
         if (webView.canGoBack()) webView.goBack() else super.onBackPressed()
+    }
+
+    override fun onDestroy() {
+        handler.removeCallbacksAndMessages(null)
+        webView.destroy()
+        super.onDestroy()
     }
 }
