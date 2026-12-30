@@ -1,5 +1,6 @@
 package com.alisa.iptvwebplayer
 
+import android.net.Uri
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.TransferListener
@@ -57,14 +58,14 @@ class AdFilteringDataSource(private val upstream: DataSource) : DataSource {
 
     override fun read(target: ByteArray, offset: Int, length: Int): Int {
         return if (servingFiltered) {
-            val s = filteredStream ?: throw IOException("Closed filtered stream")
+            val s = filteredStream ?: throw IOException("Filtered stream closed")
             s.read(target, offset, length)
         } else {
             upstream.read(target, offset, length)
         }
     }
 
-    override fun getUri(): android.net.Uri {
+    override fun getUri(): Uri? {
         return currentSpec?.uri ?: upstream.uri
     }
 
