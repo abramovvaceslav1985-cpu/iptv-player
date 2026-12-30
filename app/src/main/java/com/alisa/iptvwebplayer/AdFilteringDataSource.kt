@@ -13,6 +13,8 @@ class AdFilteringDataSource(private val upstream: DataSource) : DataSource {
 
     interface Listener {
         fun onAdRemoved(count: Int)
+        fun onAdBlockStart()
+        fun onAdBlockEnd()
     }
 
     var listener: Listener? = null
@@ -22,6 +24,7 @@ class AdFilteringDataSource(private val upstream: DataSource) : DataSource {
     private var servingFiltered = false
     private var filteredStream: InputStream? = null
     private var currentSpec: DataSpec? = null
+    private var lastBlockActive = false
 
     override fun addTransferListener(transferListener: TransferListener) {
         upstream.addTransferListener(transferListener)
@@ -84,6 +87,7 @@ class AdFilteringDataSource(private val upstream: DataSource) : DataSource {
 
     private fun filterManifest(text: String): String {
         var removed = 0
+        var blockActive = false
         val lines = text.split("\n")
         val out = ArrayList<String>(lines.size)
         var pendingDiscontinuity: String? = null
@@ -95,23 +99,25 @@ class AdFilteringDataSource(private val upstream: DataSource) : DataSource {
             val raw = lines[i]
             val line = raw.trim()
 
-            if (inCueBlock) {
-                if (line.startsWith("#EXT-X-CUE-IN")) inCueBlock = false
+            if (line.startsWith("#EXT-X-CUE-OUT")) {
+                inCueBlock = true
+                blockActive = true
+                removed++
+                i++
+                continue
+            }
+            if (line.startsWith("#EXT-X-CUE-IN")) {
+                inCueBlock = false
+                blockActive = false
+                i++
+                continue
+            }
+            if (isCueTag(line)) {
                 i++
                 continue
             }
             if (line.isEmpty()) {
                 out.add(raw)
-                i++
-                continue
-            }
-            if (line.startsWith("#EXT-X-CUE-OUT")) {
-                inCueBlock = true
-                removed++
-                i++
-                continue
-            }
-            if (isCueTag(line)) {
                 i++
                 continue
             }
@@ -166,6 +172,10 @@ class AdFilteringDataSource(private val upstream: DataSource) : DataSource {
         }
 
         if (removed > 0) listener?.onAdRemoved(removed)
+        if (blockActive != lastBlockActive) {
+            lastBlockActive = blockActive
+            if (blockActive) listener?.onAdBlockStart() else listener?.onAdBlockEnd()
+        }
         return out.joinToString("\n")
     }
 
