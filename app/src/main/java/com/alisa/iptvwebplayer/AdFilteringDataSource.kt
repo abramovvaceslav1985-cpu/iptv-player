@@ -260,8 +260,9 @@ class AdFilteringDataSource(private val upstream: DataSource) : DataSource {
 
     private fun hostOf(seg: String, baseUrl: String): String {
         return try {
-            val u = Uri.parse(baseUrl).resolve(Uri.parse(seg))
-            val h = u.host
+            val base = if (baseUrl.contains("://")) baseUrl else "http://" + baseUrl
+            val resolved = java.net.URI(base).resolve(seg.trim())
+            val h = resolved.host
             if (h.isNullOrBlank()) "relative" else h.lowercase()
         } catch (e: Exception) {
             "relative"
