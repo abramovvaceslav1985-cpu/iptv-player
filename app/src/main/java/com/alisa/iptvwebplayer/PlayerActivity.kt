@@ -29,6 +29,18 @@ class PlayerActivity : AppCompatActivity() {
     private lateinit var titleView: TextView
     private lateinit var errorView: TextView
 
+    private val adListener = object : AdFilteringDataSource.Listener {
+        override fun onAdRemoved(count: Int) {
+            runOnUiThread {
+                Toast.makeText(
+                    this@PlayerActivity,
+                    "Ad removed: $count block(s)",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_player)
@@ -49,7 +61,6 @@ class PlayerActivity : AppCompatActivity() {
     private fun playCurrent(url: String?) {
         if (url.isNullOrBlank()) return
 
-        // Psевдо-ссылка: каналу нужен свежий токен - снова через перехватчик
         if (url.startsWith("limehd://", true)) {
             val i = Intent(this, WebViewActivity::class.java)
                 .putExtra("url", url)
@@ -64,22 +75,11 @@ class PlayerActivity : AppCompatActivity() {
         if (currentIndex in names.indices) {
             titleView.text = names[currentIndex]
         } else {
-            titleView.text = "Канал"
+            titleView.text = "Channel"
         }
         errorView.visibility = View.GONE
 
-        val headers = mutableMapOf<String, String>()
-        if (referer.isNotEmpty()) headers["Referer"] = referer
-        if (cookies.isNotEmpty()) headers["Cookie"] = cookies
-
-        val dataSourceFactory = DefaultHttpDataSource.Factory()
-            .setAllowCrossProtocolRedirects(true)
-            .setConnectTimeoutMs(15000)
-            .setReadTimeoutMs(30000)
-        if (userAgent.isNotEmpty()) dataSourceFactory.setUserAgent(userAgent)
-        if (headers.isNotEmpty()) dataSourceFactory.setDefaultRequestProperties(headers)
-
-        val p = player ?: createPlayer(dataSourceFactory).also { player = it }
+        val p = player ?: createPlayer().also { player = it }
         p.stop()
         p.clearMediaItems()
         p.setMediaItem(MediaItem.fromUri(url))
@@ -87,21 +87,44 @@ class PlayerActivity : AppCompatActivity() {
         p.playWhenReady = true
     }
 
-    private fun createPlayer(dataSourceFactory: DefaultHttpDataSource.Factory): ExoPlayer {
-        val p = ExoPlayer.Builder(this)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
-            .build()
+    private fun createPlayer(): ExoPlayer {
+        val httpFactory = DefaultHttpDataSource.Factory()
+            .setAllowCrossProtocolRedirects(true)
+            .setConnectTimeoutMs(15000)
+            .setReadTimeoutMs(30000)
+        if (userAgent.isNotEmpty()) httpFactory.setUserAgent(userAgent)
+        val headers = mutableMapOf<String, String>()
+        if (referer.isNotEmpty()) headers["Referer"] = referer
+        if (cookies.isNotEmpty()) headers["Cookie"] = cookies
+        if (headers.isNotEmpty()) httpFactory.setDefaultRequestProperties(headers)
+
+        val adKeywords = loadAdKeywords()
+        val filterFactory = DataSource.Factory {
+            val ds = AdFilteringDataSource(httpFactory.createDataSource())
+            ds.extraKeywords = adKeywords
+            ds.listener = adListener
+            ds
+        }
+
+        val p = ExoPlayer.Builder(this).build()
+        p.setMediaSourceFactory(DefaultMediaSourceFactory(filterFactory))
         val playerView = findViewById<PlayerView>(R.id.playerView)
         playerView.player = p
         p.addListener(object : Player.Listener {
             override fun onPlayerError(error: PlaybackException) {
                 runOnUiThread {
                     errorView.visibility = View.VISIBLE
-                    errorView.text = "Ошибка воспроизведения: " + (error.message ?: "неизвестная ошибка")
+                    errorView.text = "Playback error: ${error.message}"
                 }
             }
         })
         return p
+    }
+
+    private fun loadAdKeywords(): List<String> {
+        val raw = getSharedPreferences("prefs", MODE_PRIVATE)
+            .getString("ad_keywords", "") ?: ""
+        return raw.split(",").map { it.trim() }.filter { it.isNotEmpty() }
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
@@ -120,7 +143,7 @@ class PlayerActivity : AppCompatActivity() {
 
     private fun switchBy(index: Int) {
         if (urls.isEmpty()) {
-            Toast.makeText(this, "Список каналов недоступен", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "Channel list unavailable", Toast.LENGTH_SHORT).show()
             return
         }
         val newIndex = (index + urls.size) % urls.size
