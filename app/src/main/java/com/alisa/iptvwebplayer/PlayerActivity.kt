@@ -30,6 +30,7 @@ class PlayerActivity : AppCompatActivity() {
     private var userAgent: String = ""
     private var cookies: String = ""
 
+    private var playerView: PlayerView? = null
     private lateinit var titleView: TextView
 
     private val adListener = object : AdFilteringDataSource.Listener {
@@ -45,17 +46,16 @@ class PlayerActivity : AppCompatActivity() {
         setContentView(R.layout.activity_player)
 
         val container = findViewById<FrameLayout>(android.R.id.content)
-        val playerView = findPlayerView(container)
-            ?: PlayerView(this).also {
-                container.addView(it, FrameLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.MATCH_PARENT
-                ))
-            }
+        playerView = findPlayerView(container) ?: PlayerView(this).also {
+            container.addView(it, 0, FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            ))
+        }
 
         titleView = TextView(this)
         titleView.setTextColor(Color.WHITE)
-        titleView.setBackgroundColor(0x88000000)
+        titleView.setBackgroundColor(0x88000000.toInt())
         titleView.setPadding(28, 16, 28, 16)
         titleView.textSize = 18f
         titleView.text = "Канал"
@@ -72,7 +72,7 @@ class PlayerActivity : AppCompatActivity() {
         userAgent = intent.getStringExtra("user_agent") ?: ""
         cookies = intent.getStringExtra("cookies") ?: ""
 
-        playCurrent(intent.getStringExtra("url"), playerView)
+        playCurrent(intent.getStringExtra("url"))
     }
 
     private fun findPlayerView(root: ViewGroup): PlayerView? {
@@ -87,7 +87,7 @@ class PlayerActivity : AppCompatActivity() {
         return null
     }
 
-    private fun playCurrent(url: String?, playerView: PlayerView) {
+    private fun playCurrent(url: String?) {
         if (url.isNullOrBlank()) return
 
         // Pseudo-link: channel needs a fresh token - go through the interceptor again
@@ -104,7 +104,7 @@ class PlayerActivity : AppCompatActivity() {
 
         titleView.text = if (currentIndex in names.indices) names[currentIndex] else "Канал"
 
-        val p = player ?: createPlayer(playerView).also { player = it }
+        val p = player ?: createPlayer().also { player = it }
         p.stop()
         p.clearMediaItems()
         p.setMediaItem(MediaItem.fromUri(url))
@@ -112,7 +112,7 @@ class PlayerActivity : AppCompatActivity() {
         p.playWhenReady = true
     }
 
-    private fun createPlayer(playerView: PlayerView): ExoPlayer {
+    private fun createPlayer(): ExoPlayer {
         val httpFactory = DefaultHttpDataSource.Factory()
             .setAllowCrossProtocolRedirects(true)
             .setConnectTimeoutMs(15000)
@@ -133,9 +133,10 @@ class PlayerActivity : AppCompatActivity() {
             }
         }
 
-        val p = ExoPlayer.Builder(this).build()
-        p.setMediaSourceFactory(DefaultMediaSourceFactory(filterFactory))
-        playerView.player = p
+        val p = ExoPlayer.Builder(this)
+            .setMediaSourceFactory(DefaultMediaSourceFactory(filterFactory))
+            .build()
+        playerView?.player = p
         p.addListener(object : Player.Listener {
             override fun onPlayerError(error: PlaybackException) {
                 runOnUiThread {
@@ -173,6 +174,12 @@ class PlayerActivity : AppCompatActivity() {
         }
         val newIndex = (index + urls.size) % urls.size
         currentIndex = newIndex
-        player?.let { playCurrent(urls[newIndex], findViewById<FrameLayout>(android.R.id.content)) }
+        playCurrent(urls[newIndex])
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        player?.release()
+        player = null
     }
 }
