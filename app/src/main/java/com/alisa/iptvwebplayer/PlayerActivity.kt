@@ -8,7 +8,6 @@ import android.view.KeyEvent
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.TextView
-import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
@@ -32,11 +31,23 @@ class PlayerActivity : AppCompatActivity() {
 
     private var playerView: PlayerView? = null
     private lateinit var titleView: TextView
+    private val adKeywords = mutableListOf<String>()
 
+    // Silent listener: no toasts. Ads are cut, audio is muted during cue blocks.
     private val adListener = object : AdFilteringDataSource.Listener {
         override fun onAdRemoved(count: Int) {
+            // silent
+        }
+
+        override fun onAdBlockStart() {
             runOnUiThread {
-                Toast.makeText(this@PlayerActivity, "Ad removed: $count block(s)", Toast.LENGTH_SHORT).show()
+                player?.volume = 0f
+            }
+        }
+
+        override fun onAdBlockEnd() {
+            runOnUiThread {
+                player?.volume = 1f
             }
         }
     }
@@ -59,6 +70,10 @@ class PlayerActivity : AppCompatActivity() {
         titleView.setPadding(28, 16, 28, 16)
         titleView.textSize = 18f
         titleView.text = "Канал"
+        titleView.setOnLongClickListener {
+            startActivity(Intent(this, AdSettingsActivity::class.java))
+            true
+        }
         container.addView(titleView, FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.WRAP_CONTENT,
             ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -73,6 +88,18 @@ class PlayerActivity : AppCompatActivity() {
         cookies = intent.getStringExtra("cookies") ?: ""
 
         playCurrent(intent.getStringExtra("url"))
+    }
+
+    override fun onResume() {
+        super.onResume()
+        reloadKeywords()
+    }
+
+    private fun reloadKeywords() {
+        adKeywords.clear()
+        val raw = getSharedPreferences("prefs", MODE_PRIVATE)
+            .getString("ad_keywords", "") ?: ""
+        adKeywords.addAll(raw.split(",").map { it.trim() }.filter { it.isNotEmpty() })
     }
 
     private fun findPlayerView(root: ViewGroup): PlayerView? {
@@ -123,7 +150,6 @@ class PlayerActivity : AppCompatActivity() {
         if (cookies.isNotEmpty()) headers["Cookie"] = cookies
         if (headers.isNotEmpty()) httpFactory.setDefaultRequestProperties(headers)
 
-        val adKeywords = loadAdKeywords()
         val filterFactory = object : DataSource.Factory {
             override fun createDataSource(): DataSource {
                 val ds = AdFilteringDataSource(httpFactory.createDataSource())
@@ -140,17 +166,12 @@ class PlayerActivity : AppCompatActivity() {
         p.addListener(object : Player.Listener {
             override fun onPlayerError(error: PlaybackException) {
                 runOnUiThread {
-                    Toast.makeText(this@PlayerActivity, "Playback error: ${error.errorCodeName}", Toast.LENGTH_LONG).show()
+                    // Silent recovery: try the next channel instead of an error popup
+                    switchBy(currentIndex + 1)
                 }
             }
         })
         return p
-    }
-
-    private fun loadAdKeywords(): List<String> {
-        val raw = getSharedPreferences("prefs", MODE_PRIVATE)
-            .getString("ad_keywords", "") ?: ""
-        return raw.split(",").map { it.trim() }.filter { it.isNotEmpty() }
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
@@ -168,10 +189,7 @@ class PlayerActivity : AppCompatActivity() {
     }
 
     private fun switchBy(index: Int) {
-        if (urls.isEmpty()) {
-            Toast.makeText(this, "Channel list unavailable", Toast.LENGTH_SHORT).show()
-            return
-        }
+        if (urls.isEmpty()) return
         val newIndex = (index + urls.size) % urls.size
         currentIndex = newIndex
         playCurrent(urls[newIndex])
