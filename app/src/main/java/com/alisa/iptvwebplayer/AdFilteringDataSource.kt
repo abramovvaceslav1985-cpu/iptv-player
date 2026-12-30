@@ -15,16 +15,22 @@ class AdFilteringDataSource(private val upstream: DataSource) : DataSource {
         fun onAdRemoved(count: Int)
         fun onAdBlockStart()
         fun onAdBlockEnd()
+        fun onAutoLearned(keyword: String)
     }
 
     var listener: Listener? = null
     var extraKeywords: List<String> = emptyList()
     var filteringEnabled: Boolean = true
+    var autoLearn: Boolean = true
 
     private var servingFiltered = false
     private var filteredStream: InputStream? = null
     private var currentSpec: DataSpec? = null
     private var lastBlockActive = false
+
+    private var majorityHost: String? = null
+    private var hostCounts: Map<String, Int> = emptyMap()
+    private var totalSegments = 0
 
     override fun addTransferListener(transferListener: TransferListener) {
         upstream.addTransferListener(transferListener)
@@ -51,7 +57,7 @@ class AdFilteringDataSource(private val upstream: DataSource) : DataSource {
                 }
             }
             val text = String(buffer.toByteArray(), Charsets.UTF_8)
-            val filtered = filterManifest(text)
+            val filtered = filterManifest(text, dataSpec.uri.toString())
             servingFiltered = true
             filteredStream = ByteArrayInputStream(filtered.toByteArray(Charsets.UTF_8))
             return filtered.length.toLong()
@@ -85,9 +91,13 @@ class AdFilteringDataSource(private val upstream: DataSource) : DataSource {
         }
     }
 
-    private fun filterManifest(text: String): String {
+    private fun filterManifest(text: String, baseUrl: String): String {
         var removed = 0
         var blockActive = false
+        val learnedNow = LinkedHashSet<String>()
+
+        computeHostStats(text, baseUrl)
+
         val lines = text.split("\n")
         val out = ArrayList<String>(lines.size)
         var pendingDiscontinuity: String? = null
@@ -147,20 +157,28 @@ class AdFilteringDataSource(private val upstream: DataSource) : DataSource {
                     break
                 }
                 val seg = if (j < lines.size) lines[j].trim() else ""
-                if (seg.isNotEmpty() && isAdSegment(seg)) {
-                    removed++
-                    pendingDiscontinuity = null
-                    dropNextDiscontinuity = true
-                    i = j + 1
-                } else {
-                    if (pendingDiscontinuity != null) {
-                        out.add(pendingDiscontinuity)
-                        pendingDiscontinuity = null
+                if (seg.isNotEmpty()) {
+                    var ad = isAdSegment(seg)
+                    if (!ad && isAutoAd(seg, baseUrl)) {
+                        ad = true
+                        val h = hostOf(seg, baseUrl)
+                        if (h != "relative") learnedNow.add(h)
                     }
-                    out.add(raw)
-                    out.addAll(skip)
-                    i = j
+                    if (ad) {
+                        removed++
+                        pendingDiscontinuity = null
+                        dropNextDiscontinuity = true
+                        i = j + 1
+                        continue
+                    }
                 }
+                if (pendingDiscontinuity != null) {
+                    out.add(pendingDiscontinuity)
+                    pendingDiscontinuity = null
+                }
+                out.add(raw)
+                out.addAll(skip)
+                i = j
                 continue
             }
             if (!line.startsWith("#") && pendingDiscontinuity != null) {
@@ -176,7 +194,78 @@ class AdFilteringDataSource(private val upstream: DataSource) : DataSource {
             lastBlockActive = blockActive
             if (blockActive) listener?.onAdBlockStart() else listener?.onAdBlockEnd()
         }
+        for (h in learnedNow) listener?.onAutoLearned(h)
         return out.joinToString("\n")
+    }
+
+    private fun computeHostStats(text: String, baseUrl: String) {
+        majorityHost = null
+        totalSegments = 0
+        if (!autoLearn) {
+            hostCounts = emptyMap()
+            return
+        }
+        val lines = text.split("\n")
+        val counts = HashMap<String, Int>()
+        var total = 0
+        var i = 0
+        while (i < lines.size) {
+            if (lines[i].trim().startsWith("#EXTINF")) {
+                var j = i + 1
+                while (j < lines.size) {
+                    val l2 = lines[j].trim()
+                    if (l2.isEmpty() || l2.startsWith("#")) {
+                        j++
+                        continue
+                    }
+                    break
+                }
+                if (j < lines.size) {
+                    val seg = lines[j].trim()
+                    if (seg.isNotEmpty() && !seg.startsWith("#")) {
+                        val h = hostOf(seg, baseUrl)
+                        counts[h] = (counts[h] ?: 0) + 1
+                        total++
+                    }
+                    i = j
+                }
+            }
+            i++
+        }
+        hostCounts = counts
+        totalSegments = total
+        var best: String? = null
+        var bestCount = 0
+        for ((h, c) in counts) {
+            if (c > bestCount) {
+                best = h
+                bestCount = c
+            }
+        }
+        // Auto rule applies only when one host clearly dominates (> 50% of segments)
+        if (best != null && total > 0 && bestCount * 1.0 / total > 0.5) {
+            majorityHost = best
+        }
+    }
+
+    private fun isAutoAd(seg: String, baseUrl: String): Boolean {
+        if (!autoLearn) return false
+        val majority = majorityHost ?: return false
+        if (totalSegments < 5) return false
+        val h = hostOf(seg, baseUrl)
+        if (h == "relative" || h == majority) return false
+        val share = (hostCounts[h] ?: 0) * 1.0 / totalSegments
+        return share < 0.30
+    }
+
+    private fun hostOf(seg: String, baseUrl: String): String {
+        return try {
+            val u = Uri.parse(baseUrl).resolve(Uri.parse(seg))
+            val h = u.host
+            if (h.isNullOrBlank()) "relative" else h.lowercase()
+        } catch (e: Exception) {
+            "relative"
+        }
     }
 
     private fun isCueTag(line: String): Boolean {
