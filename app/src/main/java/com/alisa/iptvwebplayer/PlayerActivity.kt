@@ -33,7 +33,6 @@ class PlayerActivity : AppCompatActivity() {
     private lateinit var titleView: TextView
     private val adKeywords = mutableListOf<String>()
 
-    // Silent listener: no toasts. Ads are cut, audio is muted during cue blocks.
     private val adListener = object : AdFilteringDataSource.Listener {
         override fun onAdRemoved(count: Int) {
             // silent
@@ -49,6 +48,23 @@ class PlayerActivity : AppCompatActivity() {
             runOnUiThread {
                 player?.volume = 1f
             }
+        }
+
+        override fun onAutoLearned(keyword: String) {
+            runOnUiThread { rememberKeyword(keyword) }
+        }
+    }
+
+    private fun rememberKeyword(keyword: String) {
+        val kw = keyword.trim().lowercase()
+        if (kw.isEmpty() || adKeywords.contains(kw)) return
+        adKeywords.add(kw)
+        val prefs = getSharedPreferences("prefs", MODE_PRIVATE)
+        val cur = prefs.getString("ad_keywords", "") ?: ""
+        val parts = cur.split(",").map { it.trim() }.filter { it.isNotEmpty() }
+        if (!parts.contains(kw)) {
+            val joined = if (parts.isEmpty()) kw else cur.trimEnd(',') + "," + kw
+            prefs.edit().putString("ad_keywords", joined).apply()
         }
     }
 
@@ -166,7 +182,6 @@ class PlayerActivity : AppCompatActivity() {
         p.addListener(object : Player.Listener {
             override fun onPlayerError(error: PlaybackException) {
                 runOnUiThread {
-                    // Silent recovery: try the next channel instead of an error popup
                     switchBy(currentIndex + 1)
                 }
             }
