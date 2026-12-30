@@ -1,156 +1,198 @@
 package com.alisa.iptvwebplayer
 
-import android.content.Intent
-import android.os.Bundle
-import android.view.KeyEvent
-import android.view.View
-import android.widget.TextView
-import android.widget.Toast
-import androidx.appcompat.app.AppCompatActivity
-import androidx.media3.common.MediaItem
-import androidx.media3.common.PlaybackException
-import androidx.media3.common.Player
 import androidx.media3.datasource.DataSource
-import androidx.media3.datasource.DefaultHttpDataSource
-import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
-import androidx.media3.ui.PlayerView
+import androidx.media3.datasource.DataSpec
+import androidx.media3.datasource.TransferListener
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.io.IOException
+import java.io.InputStream
 
-class PlayerActivity : AppCompatActivity() {
+class AdFilteringDataSource(private val upstream: DataSource) : DataSource {
 
-    private var player: ExoPlayer? = null
-    private var urls: List<String> = emptyList()
-    private var names: List<String> = emptyList()
-    private var currentIndex = 0
-
-    private var referer: String = ""
-    private var userAgent: String = ""
-    private var cookies: String = ""
-
-    private lateinit var titleView: TextView
-    private lateinit var errorView: TextView
-
-    private val adListener = object : AdFilteringDataSource.Listener {
-        override fun onAdRemoved(count: Int) {
-            runOnUiThread {
-                Toast.makeText(this@PlayerActivity, "Реклама вырезана: $count блоков", Toast.LENGTH_SHORT).show()
-            }
-        }
+    interface Listener {
+        fun onAdRemoved(count: Int)
     }
 
-    override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
-        setContentView(R.layout.activity_player)
+    var listener: Listener? = null
+    var extraKeywords: List<String> = emptyList()
+    var filteringEnabled: Boolean = true
 
-        titleView = findViewById(R.id.channelTitle)
-        errorView = findViewById(R.id.errorText)
+    private var servingFiltered = false
+    private var filteredStream: InputStream? = null
+    private var currentSpec: DataSpec? = null
 
-        urls = intent.getStringArrayListExtra("urls") ?: arrayListOf()
-        names = intent.getStringArrayListExtra("names") ?: arrayListOf()
-        currentIndex = intent.getIntExtra("index", 0)
-        referer = intent.getStringExtra("referer") ?: ""
-        userAgent = intent.getStringExtra("user_agent") ?: ""
-        cookies = intent.getStringExtra("cookies") ?: ""
-
-        playCurrent(intent.getStringExtra("url"))
+    override fun addTransferListener(transferListener: TransferListener) {
+        upstream.addTransferListener(transferListener)
     }
 
-    private fun playCurrent(url: String?) {
-        if (url.isNullOrBlank()) return
-
-        if (url.startsWith("limehd://", true)) {
-            val i = Intent(this, WebViewActivity::class.java)
-                .putExtra("url", url)
-                .putExtra("index", currentIndex)
-                .putStringArrayListExtra("urls", ArrayList(urls))
-                .putStringArrayListExtra("names", ArrayList(names))
-            startActivity(i)
-            finish()
-            return
-        }
-
-        if (currentIndex in names.indices) {
-            titleView.text = names[currentIndex]
-        } else {
-            titleView.text = "Канал"
-        }
-        errorView.visibility = View.GONE
-
-        val p = player ?: createPlayer().also { player = it }
-        p.stop()
-        p.clearMediaItems()
-        p.setMediaItem(MediaItem.fromUri(url))
-        p.prepare()
-        p.playWhenReady = true
-    }
-
-    private fun createPlayer(): ExoPlayer {
-        val httpFactory = DefaultHttpDataSource.Factory()
-            .setAllowCrossProtocolRedirects(true)
-            .setConnectTimeoutMs(15000)
-            .setReadTimeoutMs(30000)
-        if (userAgent.isNotEmpty()) httpFactory.setUserAgent(userAgent)
-        val headers = mutableMapOf<String, String>()
-        if (referer.isNotEmpty()) headers["Referer"] = referer
-        if (cookies.isNotEmpty()) headers["Cookie"] = cookies
-        if (headers.isNotEmpty()) httpFactory.setDefaultRequestProperties(headers)
-
-        val adKeywords = loadAdKeywords()
-        val filterFactory = DataSource.Factory {
-            val ds = AdFilteringDataSource(httpFactory.createDataSource())
-            ds.extraKeywords = adKeywords
-            ds.listener = adListener
-            ds
-        }
-
-        val p = ExoPlayer.Builder(this).build()
-        p.setMediaSourceFactory(DefaultMediaSourceFactory(filterFactory))
-        val playerView = findViewById<PlayerView>(R.id.playerView)
-        playerView.player = p
-        p.addListener(object : Player.Listener {
-            override fun onPlayerError(error: PlaybackException) {
-                runOnUiThread {
-                    errorView.visibility = View.VISIBLE
-                    errorView.text = "Ошибка воспроизведения: ${error.message}"
+    @Throws(IOException::class)
+    override fun open(dataSpec: DataSpec): Long {
+        currentSpec = dataSpec
+        val url = dataSpec.uri.toString().lowercase()
+        if (filteringEnabled && url.contains(".m3u8")) {
+            val buffer = ByteArrayOutputStream()
+            upstream.open(dataSpec)
+            try {
+                val chunk = ByteArray(8192)
+                while (true) {
+                    val read = upstream.read(chunk, 0, chunk.size)
+                    if (read == -1) break
+                    buffer.write(chunk, 0, read)
+                }
+            } finally {
+                try {
+                    upstream.close()
+                } catch (e: Exception) {
                 }
             }
-        })
-        return p
-    }
-
-    private fun loadAdKeywords(): List<String> {
-        val raw = getSharedPreferences("prefs", MODE_PRIVATE)
-            .getString("ad_keywords", "") ?: ""
-        return raw.split(",").map { it.trim() }.filter { it.isNotEmpty() }
-    }
-
-    override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
-        when (keyCode) {
-            KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_CHANNEL_UP -> {
-                switchBy(currentIndex + 1)
-                return true
-            }
-            KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_CHANNEL_DOWN -> {
-                switchBy(currentIndex - 1)
-                return true
-            }
+            val text = String(buffer.toByteArray(), Charsets.UTF_8)
+            val filtered = filterManifest(text)
+            servingFiltered = true
+            filteredStream = ByteArrayInputStream(filtered.toByteArray(Charsets.UTF_8))
+            return filtered.length.toLong()
         }
-        return super.onKeyDown(keyCode, event)
+        return upstream.open(dataSpec)
     }
 
-    private fun switchBy(index: Int) {
-        if (urls.isEmpty()) {
-            Toast.makeText(this, "Список каналов недоступен", Toast.LENGTH_SHORT).show()
-            return
+    override fun read(target: ByteArray, offset: Int, length: Int): Int {
+        return if (servingFiltered) {
+            val s = filteredStream ?: throw IOException("Closed filtered stream")
+            s.read(target, offset, length)
+        } else {
+            upstream.read(target, offset, length)
         }
-        val newIndex = (index + urls.size) % urls.size
-        currentIndex = newIndex
-        playCurrent(urls[newIndex])
     }
 
-    override fun onDestroy() {
-        super.onDestroy()
-        player?.release()
-        player = null
+    override fun getUri(): android.net.Uri {
+        return currentSpec?.uri ?: upstream.uri
+    }
+
+    override fun getResponseHeaders(): MutableMap<String, MutableList<String>> {
+        return if (servingFiltered) HashMap() else upstream.responseHeaders
+    }
+
+    override fun close() {
+        servingFiltered = false
+        filteredStream = null
+        try {
+            upstream.close()
+        } catch (e: Exception) {
+        }
+    }
+
+    private fun filterManifest(text: String): String {
+        var removed = 0
+        val lines = text.split("\n")
+        val out = ArrayList<String>(lines.size)
+        var pendingDiscontinuity: String? = null
+        var dropNextDiscontinuity = false
+        var inCueBlock = false
+        var i = 0
+
+        while (i < lines.size) {
+            val raw = lines[i]
+            val line = raw.trim()
+
+            if (inCueBlock) {
+                if (line.startsWith("#EXT-X-CUE-IN")) inCueBlock = false
+                i++
+                continue
+            }
+            if (line.isEmpty()) {
+                out.add(raw)
+                i++
+                continue
+            }
+            if (line.startsWith("#EXT-X-CUE-OUT")) {
+                inCueBlock = true
+                removed++
+                i++
+                continue
+            }
+            if (isCueTag(line)) {
+                i++
+                continue
+            }
+            if (line == "#EXT-X-DISCONTINUITY") {
+                if (dropNextDiscontinuity) {
+                    dropNextDiscontinuity = false
+                } else {
+                    pendingDiscontinuity = raw
+                }
+                i++
+                continue
+            }
+            if (line.startsWith("#EXTINF")) {
+                val skip = ArrayList<String>()
+                var j = i + 1
+                while (j < lines.size) {
+                    val l2 = lines[j].trim()
+                    if (l2.isEmpty()) {
+                        j++
+                        continue
+                    }
+                    if (l2.startsWith("#")) {
+                        skip.add(lines[j])
+                        j++
+                        continue
+                    }
+                    break
+                }
+                val seg = if (j < lines.size) lines[j].trim() else ""
+                if (seg.isNotEmpty() && isAdSegment(seg)) {
+                    removed++
+                    pendingDiscontinuity = null
+                    dropNextDiscontinuity = true
+                    i = j + 1
+                } else {
+                    if (pendingDiscontinuity != null) {
+                        out.add(pendingDiscontinuity)
+                        pendingDiscontinuity = null
+                    }
+                    out.add(raw)
+                    out.addAll(skip)
+                    i = j
+                }
+                continue
+            }
+            if (!line.startsWith("#") && pendingDiscontinuity != null) {
+                out.add(pendingDiscontinuity)
+                pendingDiscontinuity = null
+            }
+            out.add(raw)
+            i++
+        }
+
+        if (removed > 0) listener?.onAdRemoved(removed)
+        return out.joinToString("\n")
+    }
+
+    private fun isCueTag(line: String): Boolean {
+        return line.startsWith("#EXT-X-CUE") ||
+                line.startsWith("#EXT-X-SCTE35") ||
+                line.startsWith("#EXT-X-BREAK") ||
+                line.startsWith("#EXT-X-ASSET") ||
+                (line.startsWith("#EXT-X-DATERANGE") && line.contains("SCTE35"))
+    }
+
+    private fun isAdSegment(uri: String): Boolean {
+        val u = uri.lowercase()
+        for (p in DEFAULT_PATTERNS) {
+            if (u.contains(p)) return true
+        }
+        for (k in extraKeywords) {
+            val kw = k.trim().lowercase()
+            if (kw.isNotEmpty() && u.contains(kw)) return true
+        }
+        return false
+    }
+
+    companion object {
+        private val DEFAULT_PATTERNS = listOf(
+            "/ad/", "/ads/", "/advertising", "/advert/", "/preroll", "/midroll",
+            "/postroll", "adfox", "adriver", "adform", "doubleclick", "pubads",
+            "admob", "an.yandex.ru", "yandex.ru/clck", "vast.", "vmap", "bannerad"
+        )
     }
 }
