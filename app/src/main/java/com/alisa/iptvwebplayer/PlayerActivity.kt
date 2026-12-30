@@ -1,15 +1,19 @@
 package com.alisa.iptvwebplayer
 
 import android.content.Intent
+import android.graphics.Color
 import android.os.Bundle
+import android.view.Gravity
 import android.view.KeyEvent
-import android.view.View
+import android.view.ViewGroup
+import android.widget.FrameLayout
 import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
@@ -27,16 +31,11 @@ class PlayerActivity : AppCompatActivity() {
     private var cookies: String = ""
 
     private lateinit var titleView: TextView
-    private lateinit var errorView: TextView
 
     private val adListener = object : AdFilteringDataSource.Listener {
         override fun onAdRemoved(count: Int) {
             runOnUiThread {
-                Toast.makeText(
-                    this@PlayerActivity,
-                    "Ad removed: $count block(s)",
-                    Toast.LENGTH_SHORT
-                ).show()
+                Toast.makeText(this@PlayerActivity, "Ad removed: $count block(s)", Toast.LENGTH_SHORT).show()
             }
         }
     }
@@ -45,8 +44,26 @@ class PlayerActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_player)
 
-        titleView = findViewById(R.id.channelTitle)
-        errorView = findViewById(R.id.errorText)
+        val container = findViewById<FrameLayout>(android.R.id.content)
+        val playerView = findPlayerView(container)
+            ?: PlayerView(this).also {
+                container.addView(it, FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT
+                ))
+            }
+
+        titleView = TextView(this)
+        titleView.setTextColor(Color.WHITE)
+        titleView.setBackgroundColor(0x88000000)
+        titleView.setPadding(28, 16, 28, 16)
+        titleView.textSize = 18f
+        titleView.text = "Канал"
+        container.addView(titleView, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+            Gravity.TOP or Gravity.START
+        ))
 
         urls = intent.getStringArrayListExtra("urls") ?: arrayListOf()
         names = intent.getStringArrayListExtra("names") ?: arrayListOf()
@@ -55,12 +72,25 @@ class PlayerActivity : AppCompatActivity() {
         userAgent = intent.getStringExtra("user_agent") ?: ""
         cookies = intent.getStringExtra("cookies") ?: ""
 
-        playCurrent(intent.getStringExtra("url"))
+        playCurrent(intent.getStringExtra("url"), playerView)
     }
 
-    private fun playCurrent(url: String?) {
+    private fun findPlayerView(root: ViewGroup): PlayerView? {
+        for (i in 0 until root.childCount) {
+            val child = root.getChildAt(i)
+            if (child is PlayerView) return child
+            if (child is ViewGroup) {
+                val found = findPlayerView(child)
+                if (found != null) return found
+            }
+        }
+        return null
+    }
+
+    private fun playCurrent(url: String?, playerView: PlayerView) {
         if (url.isNullOrBlank()) return
 
+        // Pseudo-link: channel needs a fresh token - go through the interceptor again
         if (url.startsWith("limehd://", true)) {
             val i = Intent(this, WebViewActivity::class.java)
                 .putExtra("url", url)
@@ -72,14 +102,9 @@ class PlayerActivity : AppCompatActivity() {
             return
         }
 
-        if (currentIndex in names.indices) {
-            titleView.text = names[currentIndex]
-        } else {
-            titleView.text = "Channel"
-        }
-        errorView.visibility = View.GONE
+        titleView.text = if (currentIndex in names.indices) names[currentIndex] else "Канал"
 
-        val p = player ?: createPlayer().also { player = it }
+        val p = player ?: createPlayer(playerView).also { player = it }
         p.stop()
         p.clearMediaItems()
         p.setMediaItem(MediaItem.fromUri(url))
@@ -87,7 +112,7 @@ class PlayerActivity : AppCompatActivity() {
         p.playWhenReady = true
     }
 
-    private fun createPlayer(): ExoPlayer {
+    private fun createPlayer(playerView: PlayerView): ExoPlayer {
         val httpFactory = DefaultHttpDataSource.Factory()
             .setAllowCrossProtocolRedirects(true)
             .setConnectTimeoutMs(15000)
@@ -99,22 +124,22 @@ class PlayerActivity : AppCompatActivity() {
         if (headers.isNotEmpty()) httpFactory.setDefaultRequestProperties(headers)
 
         val adKeywords = loadAdKeywords()
-        val filterFactory = DataSource.Factory {
-            val ds = AdFilteringDataSource(httpFactory.createDataSource())
-            ds.extraKeywords = adKeywords
-            ds.listener = adListener
-            ds
+        val filterFactory = object : DataSource.Factory {
+            override fun createDataSource(): DataSource {
+                val ds = AdFilteringDataSource(httpFactory.createDataSource())
+                ds.extraKeywords = adKeywords
+                ds.listener = adListener
+                return ds
+            }
         }
 
         val p = ExoPlayer.Builder(this).build()
         p.setMediaSourceFactory(DefaultMediaSourceFactory(filterFactory))
-        val playerView = findViewById<PlayerView>(R.id.playerView)
         playerView.player = p
         p.addListener(object : Player.Listener {
             override fun onPlayerError(error: PlaybackException) {
                 runOnUiThread {
-                    errorView.visibility = View.VISIBLE
-                    errorView.text = "Playback error: ${error.message}"
+                    Toast.makeText(this@PlayerActivity, "Playback error: ${error.errorCodeName}", Toast.LENGTH_LONG).show()
                 }
             }
         })
@@ -148,12 +173,6 @@ class PlayerActivity : AppCompatActivity() {
         }
         val newIndex = (index + urls.size) % urls.size
         currentIndex = newIndex
-        playCurrent(urls[newIndex])
-    }
-
-    override fun onDestroy() {
-        super.onDestroy()
-        player?.release()
-        player = null
+        player?.let { playCurrent(urls[newIndex], findViewById<FrameLayout>(android.R.id.content)) }
     }
 }
