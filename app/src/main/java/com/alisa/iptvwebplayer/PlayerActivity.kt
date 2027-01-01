@@ -159,8 +159,8 @@ class PlayerActivity : AppCompatActivity() {
     private fun playCurrent(url: String?) {
         if (url.isNullOrBlank()) return
 
-        // Pseudo-link: channel needs a fresh token - go through the interceptor again
-        if (url.startsWith("limehd://", true)) {
+                // Pseudo-link: channel needs a fresh token - go through the interceptor again
+        if (url.startsWith("limehd://", true) || url.startsWith("rutele://", true)) {
             val i = Intent(this, WebViewActivity::class.java)
                 .putExtra("url", url)
                 .putExtra("index", currentIndex)
@@ -174,6 +174,7 @@ class PlayerActivity : AppCompatActivity() {
             finish()
             return
         }
+
 
         titleView.text = if (currentIndex in names.indices) names[currentIndex] else "Канал"
         retryCount = 0
