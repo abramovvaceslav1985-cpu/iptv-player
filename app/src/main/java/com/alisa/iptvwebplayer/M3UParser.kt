@@ -33,13 +33,16 @@ object M3UParser {
                 }
                 line.startsWith("#") -> Unit
                 else -> {
+                    val url = line
+                    val isPage = !url.contains(".m3u8") && !url.contains(".ts") &&
+                            url.startsWith("http")
                     if (pendingName != null) {
-                        result.add(Channel(pendingName, line, pendingLogo, pendingGroup))
+                        result.add(Channel(pendingName, url, pendingLogo, pendingGroup, isPage))
                         pendingName = null
                         pendingLogo = ""
                         pendingGroup = ""
                     } else {
-                        result.add(Channel("Без названия", line, "", lastGroup))
+                        result.add(Channel("Без названия", url, "", lastGroup, isPage))
                     }
                 }
             }
@@ -64,3 +67,4 @@ object M3UParser {
         return Regex(pattern).find(s)?.groupValues?.get(1) ?: ""
     }
 }
+
