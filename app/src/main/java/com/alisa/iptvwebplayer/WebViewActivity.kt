@@ -26,7 +26,14 @@ class WebViewActivity : AppCompatActivity() {
     private var clickAttempts = 0
     private var iframeLoaded = false
     private var originalUrl: String = ""
-    private var inLoginMode = false
+    private var loginMode = false
+
+    // Слова в адресе, по которым отсекаем рекламные и служебные плейлисты
+    private val junkWords = listOf(
+        "advert", "adserv", "/ads/", "vast", "banner", "promo", "trailer",
+        "analytic", "doubleclick", "googlesyndication", "serving", "tracker",
+        "imosaic", "pixel"
+    )
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -35,7 +42,6 @@ class WebViewActivity : AppCompatActivity() {
         webView = WebView(this)
         loginBtn = Button(this)
         loginBtn.text = "Войти на сайт"
-        loginBtn.visibility = Button.GONE
 
         val lp = FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -65,36 +71,44 @@ class WebViewActivity : AppCompatActivity() {
                 val url = request.url.toString()
                 val low = url.lowercase()
 
-                val isPlaylist = low.contains(".m3u8") && !low.contains(".ts") && !low.contains("chunklist")
-                        || low.contains(".mpd")
-                if (!streamFound && !inLoginMode && isPlaylist) {
-                    streamFound = true
-                    val headers = HashMap(request.requestHeaders)
-                    runOnUiThread { playStream(url, headers) }
+                if (!loginMode && !streamFound && low.contains(".m3u8") && !low.contains(".ts")
+                    && !low.contains("chunklist") || !loginMode && !streamFound && low.contains(".mpd")
+                ) {
+                    if (junkWords.none { low.contains(it) }) {
+                        streamFound = true
+                        val headers = HashMap(request.requestHeaders)
+                        runOnUiThread { playStream(url, headers) }
+                    }
                 }
                 return super.shouldInterceptRequest(view, request)
             }
 
             override fun onPageFinished(view: WebView, url: String) {
                 super.onPageFinished(view, url)
-                loginBtn.visibility = Button.VISIBLE
-                if (!streamFound && !inLoginMode) tryClickPlay(view)
+                if (!loginMode && !streamFound) tryClickPlay(view)
             }
         }
 
         loginBtn.setOnClickListener {
-            if (inLoginMode) {
-                // Вернулись с формы логина: пробуем ловить эфир заново
-                inLoginMode = false
+            if (loginMode) {
+                // Выходим из режима входа: снова ловим эфир
+                loginMode = false
                 streamFound = false
                 clickAttempts = 0
                 loginBtn.text = "Войти на сайт"
-                handler.postDelayed({ if (!streamFound && !isFinishing) tryClickPlay(webView) }, 1500)
+                handler.postDelayed({
+                    if (!streamFound && !isFinishing) tryClickPlay(webView)
+                }, 1200)
             } else {
-                inLoginMode = true
+                // Режим входа: перехват и кликер выключены, управляем страницей сами
+                loginMode = true
+                streamFound = false
+                clickAttempts = 0
                 loginBtn.text = "Эфир"
                 val host = android.net.Uri.parse(originalUrl).host ?: ""
-                webView.loadUrl("https://$host/login")
+                if (webView.url == null || !webView.url.contains(host)) {
+                    webView.loadUrl("https://$host/")
+                }
             }
         }
 
@@ -117,7 +131,7 @@ class WebViewActivity : AppCompatActivity() {
         webView.loadUrl(target)
 
         handler.postDelayed({
-            if (!streamFound && !isFinishing && !inLoginMode) {
+            if (!streamFound && !isFinishing && !loginMode) {
                 android.widget.Toast.makeText(
                     this, "Поток не найден. Попробуйте «Войти на сайт».",
                     android.widget.Toast.LENGTH_LONG
@@ -127,6 +141,8 @@ class WebViewActivity : AppCompatActivity() {
     }
 
     private fun tryClickPlay(view: WebView) {
+        if (loginMode || streamFound || isFinishing) return
+
         val js = """
             (function(){
               var out = '';
@@ -144,14 +160,16 @@ class WebViewActivity : AppCompatActivity() {
 
         view.evaluateJavascript(js) { result ->
             val src = result?.trim('"')
-            if (!src.isNullOrEmpty() && src != "null" && src != view.url && !iframeLoaded) {
+            if (!loginMode && !streamFound && !src.isNullOrEmpty() && src != "null"
+                && src != view.url && !iframeLoaded
+            ) {
                 iframeLoaded = true
                 view.loadUrl(src)
                 return@evaluateJavascript
             }
             clickAttempts++
-            if (clickAttempts < 15 && !streamFound && !isFinishing) {
-                handler.postDelayed({ if (!streamFound && !isFinishing) tryClickPlay(view) }, 1200)
+            if (clickAttempts < 15 && !streamFound && !loginMode && !isFinishing) {
+                handler.postDelayed({ tryClickPlay(view) }, 1200)
             }
         }
     }
@@ -183,7 +201,12 @@ class WebViewActivity : AppCompatActivity() {
     }
 
     override fun onBackPressed() {
-        if (webView.canGoBack()) webView.goBack() else super.onBackPressed()
+        if (loginMode) {
+            // В режиме входа «Назад» не выбрасывает из окна — чтобы не потерять форму
+            if (webView.canGoBack()) webView.goBack()
+        } else {
+            if (webView.canGoBack()) webView.goBack() else super.onBackPressed()
+        }
     }
 
     override fun onDestroy() {
@@ -192,3 +215,4 @@ class WebViewActivity : AppCompatActivity() {
         super.onDestroy()
     }
 }
+
