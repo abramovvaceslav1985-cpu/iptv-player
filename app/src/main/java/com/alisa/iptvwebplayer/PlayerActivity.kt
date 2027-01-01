@@ -105,11 +105,8 @@ class PlayerActivity : AppCompatActivity() {
         titleView.setBackgroundColor(0x88000000.toInt())
         titleView.setPadding(28, 16, 28, 16)
         titleView.textSize = 18f
-        titleView.text = "Канал"
-        titleView.setOnLongClickListener {
-            startActivity(Intent(this, AdSettingsActivity::class.java))
-            true
-        }
+        // Название канала не показываем: плашка живёт только для статуса «получаем поток…»
+        titleView.visibility = View.GONE
         container.addView(titleView, FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.WRAP_CONTENT,
             ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -159,8 +156,8 @@ class PlayerActivity : AppCompatActivity() {
     private fun playCurrent(url: String?) {
         if (url.isNullOrBlank()) return
 
-                // Pseudo-link: channel needs a fresh token - go through the interceptor again
-               if (url.startsWith("page://", true) || url.startsWith("limehd://", true) || url.startsWith("rutele://", true)) {
+        // Pseudo-link: channel needs a fresh token - go through the interceptor again
+        if (url.startsWith("page://", true) || url.startsWith("limehd://", true) || url.startsWith("rutele://", true)) {
 
             val i = Intent(this, WebViewActivity::class.java)
                 .putExtra("url", url)
@@ -176,8 +173,8 @@ class PlayerActivity : AppCompatActivity() {
             return
         }
 
-
-        titleView.text = if (currentIndex in names.indices) names[currentIndex] else "Канал"
+        // Название канала в углу больше не показываем
+        titleView.visibility = View.GONE
         retryCount = 0
 
         // При смене канала меню прячем
@@ -194,11 +191,14 @@ class PlayerActivity : AppCompatActivity() {
     private fun resolveAndPlay(pageUrl: String) {
         if (isLoadingStream) return
         isLoadingStream = true
-        titleView.text = (names.getOrNull(currentIndex) ?: "Канал") + " — получаем поток…"
+        // Показываем статус только пока ищем поток
+        titleView.text = "Получаем поток…"
+        titleView.visibility = View.VISIBLE
 
         lifecycleScope.launch {
             val stream = StreamCache.get(pageUrl) ?: resolver.resolve(pageUrl)
             isLoadingStream = false
+            titleView.visibility = View.GONE
             if (stream != null) {
                 StreamCache.put(pageUrl, stream)
                 playDirect(stream.url, stream.referer)
