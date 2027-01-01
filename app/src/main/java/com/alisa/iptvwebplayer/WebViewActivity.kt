@@ -16,8 +16,6 @@ class WebViewActivity : AppCompatActivity() {
     private lateinit var webView: WebView
     private var streamFound = false
     private val handler = Handler(Looper.getMainLooper())
-    private var pendingUrl: String? = null
-    private var pendingHeaders: MutableMap<String, String> = mutableMapOf()
     private var pageUrl: String = ""
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -60,7 +58,7 @@ class WebViewActivity : AppCompatActivity() {
         var target = intent.getStringExtra("url") ?: ""
         if (target.isEmpty()) { finish(); return }
 
-                    // Псевдо-ссылки из плейлиста превращаем в адреса сайтов
+        // Псевдо-ссылки из плейлиста превращаем в адреса сайтов
         if (target.startsWith("page://", true)) {
             target = target.removePrefix("page://").trimStart('/')
             if (!target.startsWith("http")) target = "https://$target"
@@ -69,10 +67,8 @@ class WebViewActivity : AppCompatActivity() {
             target = "https://limehd.tv/channel/$slug"
         } else if (target.startsWith("rutele://", true)) {
             val rest = target.removePrefix("rutele://").trimStart('/')
-            if (!rest.startsWith("http")) target = "http://$rest" else target = rest
+            target = if (rest.startsWith("http")) rest else "http://$rest"
         }
-
-
 
         pageUrl = target
         webView.loadUrl(target)
@@ -128,3 +124,13 @@ class WebViewActivity : AppCompatActivity() {
         super.onDestroy()
     }
 }
+
+
+   
+             
+
+      
+
+     
+
+ 
