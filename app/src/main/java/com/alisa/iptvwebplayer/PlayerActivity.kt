@@ -3,14 +3,19 @@ package com.alisa.iptvwebplayer
 import android.content.Intent
 import android.graphics.Color
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.view.Gravity
 import android.view.KeyEvent
+import android.view.View
 import android.view.ViewGroup
+import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
@@ -41,6 +46,12 @@ class PlayerActivity : AppCompatActivity() {
     private var playerView: PlayerView? = null
     private lateinit var titleView: TextView
     private val adKeywords = mutableListOf<String>()
+
+    private var topBar: View? = null
+    private var btnQuality: Button? = null
+    private var selectedMaxHeight = Int.MAX_VALUE
+    private val uiHandler = Handler(Looper.getMainLooper())
+    private val hideMenuRunnable = Runnable { topBar?.visibility = View.GONE }
 
     private val adListener = object : AdFilteringDataSource.Listener {
         override fun onAdRemoved(count: Int) {
@@ -105,6 +116,10 @@ class PlayerActivity : AppCompatActivity() {
             Gravity.TOP or Gravity.START
         ))
 
+        topBar = findViewById(R.id.topBar)
+        btnQuality = findViewById(R.id.btnQuality)
+        btnQuality?.setOnClickListener { showQualityDialog() }
+
         urls = intent.getStringArrayListExtra("urls") ?: arrayListOf()
         names = intent.getStringArrayListExtra("names") ?: arrayListOf()
         currentIndex = intent.getIntExtra("index", 0)
@@ -162,6 +177,10 @@ class PlayerActivity : AppCompatActivity() {
 
         titleView.text = if (currentIndex in names.indices) names[currentIndex] else "Канал"
         retryCount = 0
+
+        // При смене канала меню прячем
+        topBar?.visibility = View.GONE
+        uiHandler.removeCallbacks(hideMenuRunnable)
 
         if (isPages.getOrElse(currentIndex) { false }) {
             resolveAndPlay(url)
@@ -237,6 +256,8 @@ class PlayerActivity : AppCompatActivity() {
                 runOnUiThread { handleError() }
             }
         })
+        // Восстанавливаем выбранный потолок качества у нового плеера
+        applyQuality(selectedMaxHeight)
         return p
     }
 
@@ -260,15 +281,102 @@ class PlayerActivity : AppCompatActivity() {
         }
     }
 
+    // ===== Меню качества =====
+
+    private fun toggleMenu() {
+        if (topBar?.visibility == View.VISIBLE) {
+            uiHandler.removeCallbacks(hideMenuRunnable)
+            topBar?.visibility = View.GONE
+        } else {
+            showMenu()
+        }
+    }
+
+    private fun showMenu() {
+        topBar?.visibility = View.VISIBLE
+        btnQuality?.requestFocus()
+        scheduleHide()
+    }
+
+    private fun scheduleHide() {
+        uiHandler.removeCallbacks(hideMenuRunnable)
+        uiHandler.postDelayed(hideMenuRunnable, 4000)
+    }
+
+    private fun showQualityDialog() {
+        uiHandler.removeCallbacks(hideMenuRunnable)
+        val p = player ?: return
+        val heights = availableHeights()
+        val items = mutableListOf("Авто (лучшее)")
+        heights.forEach { items.add("${it}p") }
+        val checked = if (selectedMaxHeight == Int.MAX_VALUE) 0
+        else heights.indexOf(selectedMaxHeight).takeIf { it >= 0 }?.plus(1) ?: 0
+
+        androidx.appcompat.app.AlertDialog.Builder(this)
+            .setTitle("Качество")
+            .setSingleChoiceItems(items.toTypedArray(), checked) { dlg, which ->
+                selectedMaxHeight = if (which == 0) Int.MAX_VALUE else heights[which - 1]
+                applyQuality(selectedMaxHeight)
+                dlg.dismiss()
+                showMenu()
+            }
+            .setNegativeButton("Закрыть") { dlg, _ ->
+                dlg.dismiss()
+                showMenu()
+            }
+            .show()
+    }
+
+    private fun availableHeights(): List<Int> {
+        val p = player ?: return emptyList()
+        val heights = mutableSetOf<Int>()
+        for (group in p.currentTracks.groups) {
+            if (group.type != C.TRACK_TYPE_VIDEO) continue
+            for (i in 0 until group.length) {
+                val h = group.getTrackFormat(i).height
+                if (h > 0) heights.add(h)
+            }
+        }
+        return heights.sortedDescending()
+    }
+
+    private fun applyQuality(maxHeight: Int) {
+        val p = player ?: return
+        val b = p.trackSelectionParameters.buildUpon()
+        if (maxHeight == Int.MAX_VALUE) {
+            b.clearVideoSizeConstraints()
+        } else {
+            b.setMaxVideoSize(Int.MAX_VALUE, maxHeight)
+        }
+        p.trackSelectionParameters = b.build()
+        btnQuality?.text = if (maxHeight == Int.MAX_VALUE) "Качество: Авто" else "Качество: ${maxHeight}p"
+    }
+
+    // ===== Кнопки пульта =====
+
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
         when (keyCode) {
+            KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> {
+                toggleMenu()
+                return true
+            }
             KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_CHANNEL_UP -> {
+                if (topBar?.visibility == View.VISIBLE && currentFocus != null) return false
                 switchBy(currentIndex + 1)
                 return true
             }
             KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_CHANNEL_DOWN -> {
+                if (topBar?.visibility == View.VISIBLE && currentFocus != null) return false
                 switchBy(currentIndex - 1)
                 return true
+            }
+            KeyEvent.KEYCODE_BACK -> {
+                if (topBar?.visibility == View.VISIBLE) {
+                    uiHandler.removeCallbacks(hideMenuRunnable)
+                    topBar?.visibility = View.GONE
+                    return true
+                }
+                return super.onKeyDown(keyCode, event)
             }
         }
         return super.onKeyDown(keyCode, event)
@@ -283,7 +391,9 @@ class PlayerActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         super.onDestroy()
+        uiHandler.removeCallbacks(hideMenuRunnable)
         player?.release()
         player = null
     }
 }
+
