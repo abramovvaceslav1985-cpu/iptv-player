@@ -2,6 +2,7 @@ package com.alisa.iptvwebplayer
 
 import android.content.Context
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import kotlinx.coroutines.Dispatchers
@@ -52,3 +53,6 @@ class StreamResolver(private val context: Context) {
             }
         }
 }
+
+               
+         
