@@ -60,11 +60,15 @@ class WebViewActivity : AppCompatActivity() {
         var target = intent.getStringExtra("url") ?: ""
         if (target.isEmpty()) { finish(); return }
 
-        // Псевдо-ссылки из плейлиста превращаем в адреса сайтов
+                // Псевдо-ссылки из плейлиста превращаем в адреса сайтов
         if (target.startsWith("limehd://", true)) {
             val slug = target.removePrefix("limehd://").trimStart('/')
             target = "https://limehd.tv/channel/$slug"
+        } else if (target.startsWith("rutele://", true)) {
+            target = target.removePrefix("rutele://").trimStart('/')
+            if (!target.startsWith("http")) target = "http://$target"
         }
+
 
         pageUrl = target
         webView.loadUrl(target)
