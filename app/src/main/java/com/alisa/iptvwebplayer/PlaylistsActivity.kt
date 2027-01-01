@@ -39,12 +39,16 @@ class PlaylistsActivity : AppCompatActivity() {
     }
 
     private fun saveFromInput() {
-        val raw = urlInput.text.toString().trim()
+        val raw = urlInput.text.toString().trim().replace("\n", "").replace(" ", "")
         if (raw.isEmpty()) {
             Toast.makeText(this, "Введите ссылку на плейлист", Toast.LENGTH_SHORT).show()
             return
         }
-        val url = if (raw.startsWith("http") || raw.startsWith("content://")) raw else "https://" + raw
+        val url = if (raw.startsWith("http://") || raw.startsWith("https://") || raw.startsWith("content://")) {
+            raw
+        } else {
+            "https://" + raw
+        }
         getSharedPreferences("prefs", MODE_PRIVATE).edit()
             .putString("last_url", url)
             .remove("last_file_uri")
