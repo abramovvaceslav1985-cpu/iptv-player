@@ -13,6 +13,7 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Button
 import android.widget.FrameLayout
+import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 
 class WebViewActivity : AppCompatActivity() {
@@ -27,6 +28,7 @@ class WebViewActivity : AppCompatActivity() {
     private var iframeLoaded = false
     private var originalUrl: String = ""
     private var loginMode = false
+    private var loginFlow = false
 
     // Слова в адресе, по которым отсекаем рекламные и служебные плейлисты
     private val junkWords = listOf(
@@ -90,7 +92,11 @@ class WebViewActivity : AppCompatActivity() {
         }
 
         loginBtn.setOnClickListener {
-            if (loginMode) {
+            if (loginFlow) {
+                // Отдельный вход: логин сделан, завершаем — куки уже сохранены
+                Toast.makeText(this, "Куки сохранены. Теперь включи канал из плейлиста", Toast.LENGTH_LONG).show()
+                finish()
+            } else if (loginMode) {
                 // Выходим из режима входа: снова ловим эфир
                 loginMode = false
                 streamFound = false
@@ -116,7 +122,14 @@ class WebViewActivity : AppCompatActivity() {
         var target = intent.getStringExtra("url") ?: ""
         if (target.isEmpty()) { finish(); return }
 
-        if (target.startsWith("page://", true)) {
+        if (target.startsWith("login://", true)) {
+            // Отдельный вход на сайт: открываем главную страницу в замороженном режиме
+            loginFlow = true
+            loginMode = true
+            loginBtn.text = "Эфир"
+            val host = target.removePrefix("login://").trimStart('/').takeWhile { it != '/' && it != '?' }
+            target = if (host.isNotEmpty()) "https://$host/" else "https://limehd.tv/"
+        } else if (target.startsWith("page://", true)) {
             target = target.removePrefix("page://").trimStart('/')
             if (!target.startsWith("http")) target = "https://$target"
         } else if (target.startsWith("limehd://", true)) {
@@ -131,14 +144,16 @@ class WebViewActivity : AppCompatActivity() {
         pageUrl = target
         webView.loadUrl(target)
 
-        handler.postDelayed({
-            if (!streamFound && !isFinishing && !loginMode) {
-                android.widget.Toast.makeText(
-                    this, "Поток не найден. Попробуйте «Войти на сайт».",
-                    android.widget.Toast.LENGTH_LONG
-                ).show()
-            }
-        }, 20_000)
+        if (!loginFlow) {
+            handler.postDelayed({
+                if (!streamFound && !isFinishing && !loginMode) {
+                    Toast.makeText(
+                        this, "Поток не найден. Попробуйте «Войти на сайт».",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
+            }, 20_000)
+        }
     }
 
     private fun tryClickPlay(view: WebView) {
@@ -216,4 +231,5 @@ class WebViewActivity : AppCompatActivity() {
         super.onDestroy()
     }
 }
+
 
