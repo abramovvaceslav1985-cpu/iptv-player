@@ -8,7 +8,9 @@ import android.view.KeyEvent
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.TextView
+import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
+import androidx.lifecycle.lifecycleScope
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
@@ -17,6 +19,7 @@ import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
+import kotlinx.coroutines.launch
 
 class PlayerActivity : AppCompatActivity() {
 
@@ -24,6 +27,12 @@ class PlayerActivity : AppCompatActivity() {
     private var urls: List<String> = emptyList()
     private var names: List<String> = emptyList()
     private var currentIndex = 0
+
+    private var isPages: List<Boolean> = emptyList()
+    private var retryCount = 0
+    private var currentReferer = ""
+    private var isLoadingStream = false
+    private val resolver by lazy { StreamResolver(this) }
 
     private var referer: String = ""
     private var userAgent: String = ""
@@ -99,6 +108,8 @@ class PlayerActivity : AppCompatActivity() {
         urls = intent.getStringArrayListExtra("urls") ?: arrayListOf()
         names = intent.getStringArrayListExtra("names") ?: arrayListOf()
         currentIndex = intent.getIntExtra("index", 0)
+        isPages = (intent.getIntegerArrayListExtra("isPages") ?: arrayListOf())
+            .map { it == 1 }
         referer = intent.getStringExtra("referer") ?: ""
         userAgent = intent.getStringExtra("user_agent") ?: ""
         cookies = intent.getStringExtra("cookies") ?: ""
@@ -140,14 +151,53 @@ class PlayerActivity : AppCompatActivity() {
                 .putExtra("index", currentIndex)
                 .putStringArrayListExtra("urls", ArrayList(urls))
                 .putStringArrayListExtra("names", ArrayList(names))
+                .putIntegerArrayListExtra(
+                    "isPages",
+                    ArrayList(isPages.map { if (it) 1 else 0 })
+                )
             startActivity(i)
             finish()
             return
         }
 
         titleView.text = if (currentIndex in names.indices) names[currentIndex] else "Канал"
+        retryCount = 0
 
-        val p = player ?: createPlayer().also { player = it }
+        if (isPages.getOrElse(currentIndex) { false }) {
+            resolveAndPlay(url)
+        } else {
+            playDirect(url, referer)
+        }
+    }
+
+    private fun resolveAndPlay(pageUrl: String) {
+        if (isLoadingStream) return
+        isLoadingStream = true
+        titleView.text = (names.getOrNull(currentIndex) ?: "Канал") + " — получаем поток…"
+
+        lifecycleScope.launch {
+            val stream = StreamCache.get(pageUrl) ?: resolver.resolve(pageUrl)
+            isLoadingStream = false
+            if (stream != null) {
+                StreamCache.put(pageUrl, stream)
+                playDirect(stream.url, stream.referer)
+            } else {
+                Toast.makeText(this@PlayerActivity, "Не удалось получить поток, пробуем следующий канал", Toast.LENGTH_SHORT).show()
+                switchBy(currentIndex + 1)
+            }
+        }
+    }
+
+    private fun playDirect(url: String, referer: String) {
+        val p: ExoPlayer
+        if (referer == currentReferer && player != null) {
+            p = player!!
+        } else {
+            currentReferer = referer
+            player?.release()
+            p = createPlayer(referer).also { player = it }
+        }
+
         p.stop()
         p.clearMediaItems()
         p.setMediaItem(MediaItem.fromUri(url))
@@ -155,7 +205,7 @@ class PlayerActivity : AppCompatActivity() {
         p.playWhenReady = true
     }
 
-    private fun createPlayer(): ExoPlayer {
+    private fun createPlayer(referer: String): ExoPlayer {
         val httpFactory = DefaultHttpDataSource.Factory()
             .setAllowCrossProtocolRedirects(true)
             .setConnectTimeoutMs(15000)
@@ -180,13 +230,34 @@ class PlayerActivity : AppCompatActivity() {
             .build()
         playerView?.player = p
         p.addListener(object : Player.Listener {
+            override fun onPlaybackStateChanged(state: Int) {
+                if (state == Player.STATE_READY) retryCount = 0
+            }
             override fun onPlayerError(error: PlaybackException) {
-                runOnUiThread {
-                    switchBy(currentIndex + 1)
-                }
+                runOnUiThread { handleError() }
             }
         })
         return p
+    }
+
+    private fun handleError() {
+        val url = urls.getOrNull(currentIndex) ?: return
+        if (isPages.getOrElse(currentIndex) { false }) {
+            if (retryCount < 2) {
+                retryCount++
+                StreamCache.invalidate(url)
+                resolveAndPlay(url)
+            } else {
+                switchBy(currentIndex + 1)
+            }
+        } else {
+            if (retryCount < 1) {
+                retryCount++
+                playDirect(url, currentReferer)
+            } else {
+                switchBy(currentIndex + 1)
+            }
+        }
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
