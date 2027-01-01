@@ -54,7 +54,7 @@ class PlayerActivity : AppCompatActivity() {
     private val uiHandler = Handler(Looper.getMainLooper())
     private val hideMenuRunnable = Runnable { topBar?.visibility = View.GONE }
 
-    // Сторож буферизации: если поток не стартует за 20 сек — показываем адрес
+    // Сторож буферизации: если поток не стартует за 30 сек — показываем адрес
     private val bufferingWatchdog = Runnable { showBufferTimeout() }
     private var currentStreamUrl: String = ""
 
@@ -182,8 +182,12 @@ class PlayerActivity : AppCompatActivity() {
             val u = android.net.Uri.parse(currentStreamUrl)
             "${u.host}${u.path ?: ""}"
         } catch (e: Exception) { currentStreamUrl }
+        // Не затираем то, что успела показать проверка потока: дописываем к ней
+        val existing = statusView.text?.toString() ?: ""
+        val probePart = if (existing.isNotEmpty()) existing + "\n---\n" else ""
         setStatus(
-            "Буферизация не завершена за 20 сек.\n" +
+            probePart +
+            "Буферизация не завершена за 30 сек.\n" +
             "Адрес потока: ${host.take(120)}\n" +
             "Referer: ${currentReferer.take(80)}\n" +
             "Кук передано: ${if (cookies.isEmpty()) 0 else cookies.split(";").size}"
@@ -257,23 +261,22 @@ class PlayerActivity : AppCompatActivity() {
         lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) {
             var msg = "Проверка потока: "
             try {
-                val client = okhttp3.OkHttpClient.Builder()
-                    .connectTimeout(10, java.util.concurrent.TimeUnit.SECONDS)
-                    .readTimeout(10, java.util.concurrent.TimeUnit.SECONDS)
-                    .build()
-
-                fun req(u: String): okhttp3.Request {
-                    val b = okhttp3.Request.Builder().url(u)
-                    if (userAgent.isNotEmpty()) b.header("User-Agent", userAgent)
-                    if (currentReferer.isNotEmpty()) b.header("Referer", currentReferer)
-                    if (cookies.isNotEmpty()) b.header("Cookie", cookies)
-                    return b.build()
+                fun open(u: String): java.net.HttpURLConnection {
+                    val c = java.net.URL(u).openConnection() as java.net.HttpURLConnection
+                    c.connectTimeout = 8000
+                    c.readTimeout = 8000
+                    c.instanceFollowRedirects = true
+                    if (userAgent.isNotEmpty()) c.setRequestProperty("User-Agent", userAgent)
+                    if (currentReferer.isNotEmpty()) c.setRequestProperty("Referer", currentReferer)
+                    if (cookies.isNotEmpty()) c.setRequestProperty("Cookie", cookies)
+                    return c
                 }
 
-                val resp = client.newCall(req(streamUrl)).execute()
-                val code = resp.code
-                val body = resp.body?.string() ?: ""
-                resp.close()
+                val c1 = open(streamUrl)
+                val code = c1.responseCode
+                val body = if (code in 200..299)
+                    c1.inputStream.bufferedReader().readText() else ""
+                c1.disconnect()
                 msg += "плейлист HTTP $code"
                 if (code != 200) {
                     runOnUiThread { setStatus(msg) }
@@ -293,10 +296,11 @@ class PlayerActivity : AppCompatActivity() {
                     java.net.URL(java.net.URL(streamUrl), v0).toString()
                 } catch (e: Exception) { v0 }
                 msg += "\nВариант: ${vUrl.take(110)}"
-                val r2 = client.newCall(req(vUrl)).execute()
-                val code2 = r2.code
-                val body2 = r2.body?.string() ?: ""
-                r2.close()
+                val c2 = open(vUrl)
+                val code2 = c2.responseCode
+                val body2 = if (code2 in 200..299)
+                    c2.inputStream.bufferedReader().readText() else ""
+                c2.disconnect()
                 msg += " → HTTP $code2"
                 if (code2 != 200) {
                     runOnUiThread { setStatus(msg) }
@@ -316,14 +320,13 @@ class PlayerActivity : AppCompatActivity() {
                     java.net.URL(java.net.URL(vUrl), seg.trim()).toString()
                 } catch (e: Exception) { seg.trim() }
                 msg += "\nСегмент: ${segUrl.take(110)}"
-                val r3 = client.newCall(req(segUrl)).execute()
-                val code3 = r3.code
+                val c3 = open(segUrl)
+                val code3 = c3.responseCode
                 var bytes = 0
-                r3.body?.byteStream()?.use { s ->
-                    val buf = ByteArray(1024)
-                    bytes = s.read(buf)
+                if (code3 in 200..299) {
+                    c3.inputStream.use { s -> bytes = s.read(ByteArray(1024)) }
                 }
-                r3.close()
+                c3.disconnect()
                 msg += " → HTTP $code3, данные: ${if (bytes > 0) "есть" else "пусто"}"
                 if (code3 == 200 && bytes > 0) {
                     msg += "\nСеть в порядке — если плеер молчит, виноват фильтр рекламы"
@@ -390,7 +393,7 @@ class PlayerActivity : AppCompatActivity() {
                     Player.STATE_BUFFERING -> {
                         setStatus("Загружаем поток… буферизация (шаг 3 из 3)")
                         uiHandler.removeCallbacks(bufferingWatchdog)
-                        uiHandler.postDelayed(bufferingWatchdog, 20_000)
+                        uiHandler.postDelayed(bufferingWatchdog, 30_000)
                     }
                     Player.STATE_IDLE -> setStatus("Плеер готов, поток ещё не запущен")
                     Player.STATE_ENDED -> setStatus("Поток закончился")
@@ -552,5 +555,4 @@ class PlayerActivity : AppCompatActivity() {
         player = null
     }
 }
-
 
