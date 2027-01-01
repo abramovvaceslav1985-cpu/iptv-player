@@ -7,6 +7,7 @@ import android.os.Handler
 import android.os.Looper
 import android.view.Gravity
 import android.view.KeyEvent
+import android.view.View
 import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.WebResourceError
@@ -26,6 +27,7 @@ class WebViewActivity : AppCompatActivity() {
     private lateinit var frame: FrameLayout
     private lateinit var loginBtn: Button
     private lateinit var errView: TextView
+    private lateinit var statusView: TextView
     private var streamFound = false
     private val handler = Handler(Looper.getMainLooper())
     private var pageUrl: String = ""
@@ -65,11 +67,24 @@ class WebViewActivity : AppCompatActivity() {
         errView.setBackgroundColor(0xCC770000.toInt())
         errView.setPadding(40, 30, 40, 30)
         errView.textSize = 20f
-        errView.visibility = android.view.View.GONE
+        errView.visibility = View.GONE
         frame.addView(errView, FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
             ViewGroup.LayoutParams.WRAP_CONTENT,
             Gravity.CENTER
+        ))
+
+        // Строка статуса и диагностики внизу экрана
+        statusView = TextView(this)
+        statusView.setTextColor(Color.WHITE)
+        statusView.setBackgroundColor(0x99000000.toInt())
+        statusView.setPadding(24, 12, 24, 12)
+        statusView.textSize = 14f
+        statusView.visibility = View.GONE
+        frame.addView(statusView, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+            Gravity.BOTTOM or Gravity.START
         ))
 
         setContentView(frame)
@@ -115,8 +130,19 @@ class WebViewActivity : AppCompatActivity() {
 
             override fun onPageFinished(view: WebView, url: String) {
                 super.onPageFinished(view, url)
-                errView.visibility = android.view.View.GONE
-                if (!loginMode && !streamFound) tryClickPlay(view)
+                errView.visibility = View.GONE
+                if (loginFlow) {
+                    runOnUiThread {
+                        statusView.visibility = View.VISIBLE
+                        statusView.text = "Ты в окне входа. Заполни форму и войди, затем жми «Эфир»"
+                    }
+                } else if (!streamFound) {
+                    runOnUiThread {
+                        statusView.visibility = View.VISIBLE
+                        statusView.text = "Страница загружена, ловим поток…"
+                    }
+                    tryClickPlay(view)
+                }
             }
 
             override fun onReceivedError(
@@ -128,7 +154,7 @@ class WebViewActivity : AppCompatActivity() {
                 val msg = "Ошибка: ${error.description} (код ${error.errorCode})\nАдрес: ${request.url}"
                 runOnUiThread {
                     errView.text = msg
-                    errView.visibility = android.view.View.VISIBLE
+                    errView.visibility = View.VISIBLE
                     Toast.makeText(this@WebViewActivity, msg, Toast.LENGTH_LONG).show()
                 }
             }
@@ -190,7 +216,7 @@ class WebViewActivity : AppCompatActivity() {
 
         // Даём сайту успеть забрать фокус и возвращаем его кнопке
         handler.postDelayed({
-            if (!isFinishing) loginBtn.requestFocus()
+            if (!isFinishing && loginFlow) loginBtn.requestFocus()
         }, 700)
 
         if (!loginFlow) {
@@ -254,8 +280,35 @@ class WebViewActivity : AppCompatActivity() {
                 return@evaluateJavascript
             }
             clickAttempts++
+            runOnUiThread {
+                statusView.visibility = View.VISIBLE
+                statusView.text = "Ловим поток… попытка $clickAttempts из 15"
+            }
             if (clickAttempts < 15 && !streamFound && !loginMode && !isFinishing) {
                 handler.postDelayed({ tryClickPlay(view) }, 1200)
+            } else if (!streamFound && !loginMode && !isFinishing) {
+                diagnose(view)
+            }
+        }
+    }
+
+    private fun diagnose(view: WebView) {
+        val js = """
+            (function(){
+              var f = document.querySelector('iframe');
+              return JSON.stringify({
+                title: document.title,
+                href: location.href,
+                video: !!document.querySelector('video'),
+                iframe: f ? f.src : '',
+                playBtn: !!document.querySelector('[class*="play" i]'),
+                cookies: document.cookie.length
+              });
+            })();
+        """.trimIndent()
+        view.evaluateJavascript(js) { r ->
+            runOnUiThread {
+                statusView.text = "Поток не найден. Диагностика:\n${r ?: "нет данных"}"
             }
         }
     }
