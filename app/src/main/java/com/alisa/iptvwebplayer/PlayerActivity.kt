@@ -239,6 +239,7 @@ class PlayerActivity : AppCompatActivity() {
                     StreamCache.put(pageUrl, stream)
                     setStatus("Поток получен, подключаемся… (шаг 2 из 3)")
                     playDirect(stream.url, stream.referer)
+                    probeStream(stream.url)
                 } else {
                     titleView.visibility = View.GONE
                     showError("Не удалось получить поток: канал отвечает без видео")
@@ -247,6 +248,90 @@ class PlayerActivity : AppCompatActivity() {
                 isLoadingStream = false
                 titleView.visibility = View.GONE
                 showError("Сбой получения потока: ${e.message ?: e.javaClass.simpleName}")
+            }
+        }
+    }
+
+    // Проверка цепочки: плейлист → вариант → первый сегмент. Показывает, где всё ломается
+    private fun probeStream(streamUrl: String) {
+        lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            var msg = "Проверка потока: "
+            try {
+                val client = okhttp3.OkHttpClient.Builder()
+                    .connectTimeout(10, java.util.concurrent.TimeUnit.SECONDS)
+                    .readTimeout(10, java.util.concurrent.TimeUnit.SECONDS)
+                    .build()
+
+                fun req(u: String): okhttp3.Request {
+                    val b = okhttp3.Request.Builder().url(u)
+                    if (userAgent.isNotEmpty()) b.header("User-Agent", userAgent)
+                    if (currentReferer.isNotEmpty()) b.header("Referer", currentReferer)
+                    if (cookies.isNotEmpty()) b.header("Cookie", cookies)
+                    return b.build()
+                }
+
+                val resp = client.newCall(req(streamUrl)).execute()
+                val code = resp.code
+                val body = resp.body?.string() ?: ""
+                resp.close()
+                msg += "плейлист HTTP $code"
+                if (code != 200) {
+                    runOnUiThread { setStatus(msg) }
+                    return@launch
+                }
+                val variants = body.lines().filter {
+                    val t = it.trim()
+                    t.isNotEmpty() && !t.startsWith("#") && t.contains(".m3u8")
+                }
+                if (variants.isEmpty()) {
+                    msg += "\nВариантов нет — плейлист медиа, пробую воспроизведение"
+                    runOnUiThread { setStatus(msg) }
+                    return@launch
+                }
+                val v0 = variants.first().trim()
+                val vUrl = try {
+                    java.net.URL(java.net.URL(streamUrl), v0).toString()
+                } catch (e: Exception) { v0 }
+                msg += "\nВариант: ${vUrl.take(110)}"
+                val r2 = client.newCall(req(vUrl)).execute()
+                val code2 = r2.code
+                val body2 = r2.body?.string() ?: ""
+                r2.close()
+                msg += " → HTTP $code2"
+                if (code2 != 200) {
+                    runOnUiThread { setStatus(msg) }
+                    return@launch
+                }
+                val seg = body2.lines().firstOrNull {
+                    val t = it.trim()
+                    t.isNotEmpty() && !t.startsWith("#") &&
+                        (t.contains(".ts") || t.contains(".mp4") || t.contains(".m4s"))
+                }
+                if (seg == null) {
+                    msg += "\nСегментов не найдено"
+                    runOnUiThread { setStatus(msg) }
+                    return@launch
+                }
+                val segUrl = try {
+                    java.net.URL(java.net.URL(vUrl), seg.trim()).toString()
+                } catch (e: Exception) { seg.trim() }
+                msg += "\nСегмент: ${segUrl.take(110)}"
+                val r3 = client.newCall(req(segUrl)).execute()
+                val code3 = r3.code
+                var bytes = 0
+                r3.body?.byteStream()?.use { s ->
+                    val buf = ByteArray(1024)
+                    bytes = s.read(buf)
+                }
+                r3.close()
+                msg += " → HTTP $code3, данные: ${if (bytes > 0) "есть" else "пусто"}"
+                if (code3 == 200 && bytes > 0) {
+                    msg += "\nСеть в порядке — если плеер молчит, виноват фильтр рекламы"
+                }
+                runOnUiThread { setStatus(msg) }
+            } catch (e: Exception) {
+                msg += "сбой: ${e.message?.take(80) ?: e.javaClass.simpleName}"
+                runOnUiThread { setStatus(msg) }
             }
         }
     }
