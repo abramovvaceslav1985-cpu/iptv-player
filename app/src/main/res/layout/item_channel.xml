@@ -1,16 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
-    android:layout_height="130dp"
+    android:layout_height="140dp"
     android:orientation="vertical"
     android:gravity="center"
-    android:padding="12dp"
+    android:padding="10dp"
     android:background="@drawable/item_channel_bg">
 
     <ImageView
         android:id="@+id/channelLogo"
-        android:layout_width="70dp"
-        android:layout_height="70dp"
+        android:layout_width="64dp"
+        android:layout_height="64dp"
         android:scaleType="fitCenter"
         android:src="@drawable/ic_channel_placeholder" />
 
@@ -18,10 +18,21 @@
         android:id="@+id/channelName"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="8dp"
+        android:layout_marginTop="6dp"
         android:gravity="center"
         android:textColor="#FFFFFF"
-        android:textSize="16sp"
-        android:maxLines="2"
+        android:textSize="15sp"
+        android:maxLines="1"
+        android:ellipsize="end" />
+
+    <TextView
+        android:id="@+id/channelGroup"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="2dp"
+        android:gravity="center"
+        android:textColor="#88FFFFFF"
+        android:textSize="12sp"
+        android:maxLines="1"
         android:ellipsize="end" />
 </LinearLayout>
