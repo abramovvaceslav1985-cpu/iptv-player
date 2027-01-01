@@ -1,6 +1,7 @@
 package com.alisa.iptvwebplayer
 
 import android.content.Intent
+import android.graphics.Color
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -14,6 +15,7 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Button
 import android.widget.FrameLayout
+import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 
@@ -22,6 +24,7 @@ class WebViewActivity : AppCompatActivity() {
     private lateinit var webView: WebView
     private lateinit var frame: FrameLayout
     private lateinit var loginBtn: Button
+    private lateinit var errView: TextView
     private var streamFound = false
     private val handler = Handler(Looper.getMainLooper())
     private var pageUrl: String = ""
@@ -54,6 +57,20 @@ class WebViewActivity : AppCompatActivity() {
         lp.setMargins(0, 40, 24, 0)
         frame.addView(webView)
         frame.addView(loginBtn, lp)
+
+        // Большой экран ошибки: текст ошибки видно даже с дивана
+        errView = TextView(this)
+        errView.setTextColor(Color.WHITE)
+        errView.setBackgroundColor(0xCC770000.toInt())
+        errView.setPadding(40, 30, 40, 30)
+        errView.textSize = 20f
+        errView.visibility = android.view.View.GONE
+        frame.addView(errView, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+            Gravity.CENTER
+        ))
+
         setContentView(frame)
 
         CookieManager.getInstance().setAcceptCookie(true)
@@ -88,6 +105,7 @@ class WebViewActivity : AppCompatActivity() {
 
             override fun onPageFinished(view: WebView, url: String) {
                 super.onPageFinished(view, url)
+                errView.visibility = android.view.View.GONE
                 if (!loginMode && !streamFound) tryClickPlay(view)
             }
 
@@ -96,9 +114,11 @@ class WebViewActivity : AppCompatActivity() {
                 request: WebResourceRequest,
                 error: WebResourceError
             ) {
-                // Показываем настоящую причину сбоя загрузки, чтобы видеть, что чинить
-                val msg = "Ошибка: ${error.description} (код ${error.errorCode}) — ${request.url.host}"
+                // Показываем настоящую причину сбоя загрузки крупно на экране
+                val msg = "Ошибка: ${error.description} (код ${error.errorCode})\nАдрес: ${request.url}"
                 runOnUiThread {
+                    errView.text = msg
+                    errView.visibility = android.view.View.VISIBLE
                     Toast.makeText(this@WebViewActivity, msg, Toast.LENGTH_LONG).show()
                 }
             }
@@ -140,8 +160,9 @@ class WebViewActivity : AppCompatActivity() {
             loginFlow = true
             loginMode = true
             loginBtn.text = "Эфир"
-            val host = target.removePrefix("login://").trimStart('/').takeWhile { it != '/' && it != '?' }
-            target = if (host.isNotEmpty()) "https://$host/" else "https://limehd.tv/"
+            val raw = target.removePrefix("login://").trimStart('/').takeWhile { it != '/' && it != '?' }
+            val host = if (raw.isNotEmpty() && raw.contains('.')) raw else "limehd.tv"
+            target = "https://$host/"
         } else if (target.startsWith("page://", true)) {
             target = target.removePrefix("page://").trimStart('/')
             if (!target.startsWith("http")) target = "https://$target"
@@ -244,4 +265,3 @@ class WebViewActivity : AppCompatActivity() {
         super.onDestroy()
     }
 }
-
