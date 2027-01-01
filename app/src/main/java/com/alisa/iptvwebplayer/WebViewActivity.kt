@@ -61,7 +61,7 @@ class WebViewActivity : AppCompatActivity() {
         frame.addView(webView)
         frame.addView(loginBtn, lp)
 
-        // Большой экран ошибки: текст ошибки видно даже с дивана
+        // Большой экран ошибки: только для сбоя самой страницы, не фоновых ресурсов
         errView = TextView(this)
         errView.setTextColor(Color.WHITE)
         errView.setBackgroundColor(0xCC770000.toInt())
@@ -150,7 +150,9 @@ class WebViewActivity : AppCompatActivity() {
                 request: WebResourceRequest,
                 error: WebResourceError
             ) {
-                // Показываем настоящую причину сбоя загрузки крупно на экране
+                // Красный экран — только если не грузится сама страница.
+                // Сбои рекламных доменов в фоне игнорируем, они не мешают работе.
+                if (!request.isForMainFrame) return
                 val msg = "Ошибка: ${error.description} (код ${error.errorCode})\nАдрес: ${request.url}"
                 runOnUiThread {
                     errView.text = msg
