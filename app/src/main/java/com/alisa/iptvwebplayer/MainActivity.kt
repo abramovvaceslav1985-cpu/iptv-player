@@ -25,3 +25,29 @@ class MainActivity : AppCompatActivity() {
         .readTimeout(30, TimeUnit.SECONDS)
         .build()
 
+    private val channels = mutableListOf<Channel>()
+    private lateinit var adapter: ChannelAdapter
+    private lateinit var progressBar: ProgressBar
+    private lateinit var recyclerView: RecyclerView
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContentView(R.layout.activity_main)
+
+        progressBar = findViewById(R.id.progressBar)
+        recyclerView = findViewById(R.id.recyclerViewChannels)
+
+        adapter = ChannelAdapter(channels) { channel -> openChannel(channel) }
+        recyclerView.layoutManager = GridLayoutManager(this, 3)
+        recyclerView.adapter = adapter
+
+        // Шестерёнка: переход к настройкам плейлиста
+        findViewById<View>(R.id.btnSettings).setOnClickListener {
+            startActivity(Intent(this, PlaylistsActivity::class.java))
+        }
+
+        loadSavedPlaylist()
+    }
+
+    override fun
+
