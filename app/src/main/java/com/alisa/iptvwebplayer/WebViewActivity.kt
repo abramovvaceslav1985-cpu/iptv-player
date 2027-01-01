@@ -4,27 +4,48 @@ import android.content.Intent
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.view.Gravity
+import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.Button
+import android.widget.FrameLayout
 import androidx.appcompat.app.AppCompatActivity
 
 class WebViewActivity : AppCompatActivity() {
 
     private lateinit var webView: WebView
+    private lateinit var frame: FrameLayout
+    private lateinit var loginBtn: Button
     private var streamFound = false
     private val handler = Handler(Looper.getMainLooper())
     private var pageUrl: String = ""
     private var clickAttempts = 0
     private var iframeLoaded = false
+    private var originalUrl: String = ""
+    private var inLoginMode = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
+        frame = FrameLayout(this)
         webView = WebView(this)
-        setContentView(webView)
+        loginBtn = Button(this)
+        loginBtn.text = "Войти на сайт"
+        loginBtn.visibility = Button.GONE
+
+        val lp = FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+            Gravity.TOP or Gravity.END
+        )
+        lp.setMargins(0, 40, 24, 0)
+        frame.addView(webView)
+        frame.addView(loginBtn, lp)
+        setContentView(frame)
 
         CookieManager.getInstance().setAcceptCookie(true)
         CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true)
@@ -44,10 +65,9 @@ class WebViewActivity : AppCompatActivity() {
                 val url = request.url.toString()
                 val low = url.lowercase()
 
-                // Ловим только плейлист, не сегменты потока
                 val isPlaylist = low.contains(".m3u8") && !low.contains(".ts") && !low.contains("chunklist")
                         || low.contains(".mpd")
-                if (!streamFound && isPlaylist) {
+                if (!streamFound && !inLoginMode && isPlaylist) {
                     streamFound = true
                     val headers = HashMap(request.requestHeaders)
                     runOnUiThread { playStream(url, headers) }
@@ -57,14 +77,30 @@ class WebViewActivity : AppCompatActivity() {
 
             override fun onPageFinished(view: WebView, url: String) {
                 super.onPageFinished(view, url)
-                if (!streamFound) tryClickPlay(view)
+                loginBtn.visibility = Button.VISIBLE
+                if (!streamFound && !inLoginMode) tryClickPlay(view)
+            }
+        }
+
+        loginBtn.setOnClickListener {
+            if (inLoginMode) {
+                // Вернулись с формы логина: пробуем ловить эфир заново
+                inLoginMode = false
+                streamFound = false
+                clickAttempts = 0
+                loginBtn.text = "Войти на сайт"
+                handler.postDelayed({ if (!streamFound && !isFinishing) tryClickPlay(webView) }, 1500)
+            } else {
+                inLoginMode = true
+                loginBtn.text = "Эфир"
+                val host = android.net.Uri.parse(originalUrl).host ?: ""
+                webView.loadUrl("https://$host/login")
             }
         }
 
         var target = intent.getStringExtra("url") ?: ""
         if (target.isEmpty()) { finish(); return }
 
-        // Псевдо-ссылки из плейлиста превращаем в адреса сайтов
         if (target.startsWith("page://", true)) {
             target = target.removePrefix("page://").trimStart('/')
             if (!target.startsWith("http")) target = "https://$target"
@@ -76,17 +112,16 @@ class WebViewActivity : AppCompatActivity() {
             target = if (rest.startsWith("http")) rest else "http://$rest"
         }
 
+        originalUrl = target
         pageUrl = target
         webView.loadUrl(target)
 
-        // 20 секунд на поиск потока - потом честно выходим
         handler.postDelayed({
-            if (!streamFound && !isFinishing) {
+            if (!streamFound && !isFinishing && !inLoginMode) {
                 android.widget.Toast.makeText(
-                    this, "Поток не найден. Убедитесь, что вы вошли в аккаунт на сайте.",
+                    this, "Поток не найден. Попробуйте «Войти на сайт».",
                     android.widget.Toast.LENGTH_LONG
                 ).show()
-                finish()
             }
         }, 20_000)
     }
@@ -108,7 +143,6 @@ class WebViewActivity : AppCompatActivity() {
         """.trimIndent()
 
         view.evaluateJavascript(js) { result ->
-            // Если видео спрятано в iframe - один раз заходим прямо в него
             val src = result?.trim('"')
             if (!src.isNullOrEmpty() && src != "null" && src != view.url && !iframeLoaded) {
                 iframeLoaded = true
@@ -126,7 +160,6 @@ class WebViewActivity : AppCompatActivity() {
         val siteUrl = webView.url ?: pageUrl
         val cookies = CookieManager.getInstance().getCookie(siteUrl) ?: ""
 
-        // Кэшируем добытый поток: повторное включение канала будет мгновенным
         StreamCache.put(
             pageUrl,
             ResolvedStream(
@@ -159,8 +192,3 @@ class WebViewActivity : AppCompatActivity() {
         super.onDestroy()
     }
 }
-
-
-     
-
- 
