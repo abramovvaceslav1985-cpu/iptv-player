@@ -7,6 +7,7 @@ import android.os.Looper
 import android.view.Gravity
 import android.view.ViewGroup
 import android.webkit.CookieManager
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
@@ -88,6 +89,18 @@ class WebViewActivity : AppCompatActivity() {
             override fun onPageFinished(view: WebView, url: String) {
                 super.onPageFinished(view, url)
                 if (!loginMode && !streamFound) tryClickPlay(view)
+            }
+
+            override fun onReceivedError(
+                view: WebView,
+                request: WebResourceRequest,
+                error: WebResourceError
+            ) {
+                // Показываем настоящую причину сбоя загрузки, чтобы видеть, что чинить
+                val msg = "Ошибка: ${error.description} (код ${error.errorCode}) — ${request.url.host}"
+                runOnUiThread {
+                    Toast.makeText(this@WebViewActivity, msg, Toast.LENGTH_LONG).show()
+                }
             }
         }
 
@@ -231,5 +244,4 @@ class WebViewActivity : AppCompatActivity() {
         super.onDestroy()
     }
 }
-
 
