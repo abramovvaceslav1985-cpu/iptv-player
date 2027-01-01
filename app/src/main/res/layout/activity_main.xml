@@ -3,67 +3,53 @@
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:orientation="vertical"
-    android:padding="24dp"
     android:background="#FF121212">
 
-    <TextView
-        android:id="@+id/titleMain"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:text="IPTV Плеер"
-        android:textSize="28sp"
-        android:textStyle="bold"
-        android:textColor="#FFFFFFFF"
-        android:layout_marginBottom="24dp" />
-
-    <EditText
-        android:id="@+id/urlInput"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:hint="Ссылка на плейлист (m3u)"
-        android:inputType="textUri"
-        android:maxLines="1" />
-
+    <!-- Верхняя панель: название + шестерёнка -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:orientation="horizontal"
-        android:layout_marginTop="16dp">
+        android:gravity="center_vertical"
+        android:paddingStart="20dp"
+        android:paddingEnd="16dp"
+        android:paddingTop="10dp"
+        android:paddingBottom="10dp">
 
-        <Button
-            android:id="@+id/btnLoad"
+        <TextView
+            android:id="@+id/titleMain"
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
-            android:text="Загрузить" />
+            android:text="IPTV Плеер"
+            android:textSize="24sp"
+            android:textStyle="bold"
+            android:textColor="#FFFFFFFF" />
 
-        <Button
-            android:id="@+id/btnPickFile"
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:layout_marginStart="12dp"
-            android:text="Выбрать файл" />
+        <ImageButton
+            android:id="@+id/btnSettings"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
+            android:background="@drawable/item_channel_bg"
+            android:src="@android:drawable/ic_menu_preferences"
+            android:contentDescription="Настройки плейлиста"
+            android:scaleType="centerInside" />
     </LinearLayout>
 
-    <Button
-        android:id="@+id/btnPlaylists"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="12dp"
-        android:text="Плейлисты" />
-
-    <ProgressBar
-        android:id="@+id/progressBar"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:layout_gravity="center_horizontal"
-        android:layout_marginTop="16dp"
-        android:visibility="gone" />
-
+    <!-- Сетка каналов -->
     <androidx.recyclerview.widget.RecyclerView
         android:id="@+id/recyclerViewChannels"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
-        android:layout_marginTop="16dp" />
+        android:padding="8dp"
+        android:clipToPadding="false" />
+
+    <!-- Прогресс загрузки, используется при открытии плейлиста -->
+    <ProgressBar
+        android:id="@+id/progressBar"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="center"
+        android:visibility="gone" />
 </LinearLayout>
+
