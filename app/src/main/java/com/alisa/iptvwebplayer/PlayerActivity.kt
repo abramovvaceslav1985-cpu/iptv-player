@@ -256,86 +256,135 @@ class PlayerActivity : AppCompatActivity() {
         }
     }
 
-    // Проверка цепочки: плейлист → вариант → первый сегмент. Показывает, где всё ломается
+    // Пошаговая проверка: DNS → плейлист → вариант → сегмент. Каждый шаг отчитывается сразу
     private fun probeStream(streamUrl: String) {
         lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) {
-            var msg = "Проверка потока: "
-            try {
-                fun open(u: String): java.net.HttpURLConnection {
-                    val c = java.net.URL(u).openConnection() as java.net.HttpURLConnection
-                    c.connectTimeout = 8000
-                    c.readTimeout = 8000
-                    c.instanceFollowRedirects = true
-                    if (userAgent.isNotEmpty()) c.setRequestProperty("User-Agent", userAgent)
-                    if (currentReferer.isNotEmpty()) c.setRequestProperty("Referer", currentReferer)
-                    if (cookies.isNotEmpty()) c.setRequestProperty("Cookie", cookies)
-                    return c
-                }
+            val host = try { java.net.URL(streamUrl).host } catch (e: Exception) { "" }
+            var msg = "Проверка потока:\n"
 
-                val c1 = open(streamUrl)
-                val code = c1.responseCode
-                val body = if (code in 200..299)
-                    c1.inputStream.bufferedReader().readText() else ""
-                c1.disconnect()
-                msg += "плейлист HTTP $code"
-                if (code != 200) {
-                    runOnUiThread { setStatus(msg) }
-                    return@launch
-                }
-                val variants = body.lines().filter {
-                    val t = it.trim()
-                    t.isNotEmpty() && !t.startsWith("#") && t.contains(".m3u8")
-                }
-                if (variants.isEmpty()) {
-                    msg += "\nВариантов нет — плейлист медиа, пробую воспроизведение"
-                    runOnUiThread { setStatus(msg) }
-                    return@launch
-                }
-                val v0 = variants.first().trim()
-                val vUrl = try {
-                    java.net.URL(java.net.URL(streamUrl), v0).toString()
-                } catch (e: Exception) { v0 }
-                msg += "\nВариант: ${vUrl.take(110)}"
-                val c2 = open(vUrl)
-                val code2 = c2.responseCode
-                val body2 = if (code2 in 200..299)
-                    c2.inputStream.bufferedReader().readText() else ""
-                c2.disconnect()
-                msg += " → HTTP $code2"
-                if (code2 != 200) {
-                    runOnUiThread { setStatus(msg) }
-                    return@launch
-                }
-                val seg = body2.lines().firstOrNull {
-                    val t = it.trim()
-                    t.isNotEmpty() && !t.startsWith("#") &&
-                        (t.contains(".ts") || t.contains(".mp4") || t.contains(".m4s"))
-                }
-                if (seg == null) {
-                    msg += "\nСегментов не найдено"
-                    runOnUiThread { setStatus(msg) }
-                    return@launch
-                }
-                val segUrl = try {
-                    java.net.URL(java.net.URL(vUrl), seg.trim()).toString()
-                } catch (e: Exception) { seg.trim() }
-                msg += "\nСегмент: ${segUrl.take(110)}"
-                val c3 = open(segUrl)
-                val code3 = c3.responseCode
-                var bytes = 0
-                if (code3 in 200..299) {
-                    c3.inputStream.use { s -> bytes = s.read(ByteArray(1024)) }
-                }
-                c3.disconnect()
-                msg += " → HTTP $code3, данные: ${if (bytes > 0) "есть" else "пусто"}"
-                if (code3 == 200 && bytes > 0) {
-                    msg += "\nСеть в порядке — если плеер молчит, виноват фильтр рекламы"
-                }
-                runOnUiThread { setStatus(msg) }
-            } catch (e: Exception) {
-                msg += "сбой: ${e.message?.take(80) ?: e.javaClass.simpleName}"
-                runOnUiThread { setStatus(msg) }
+            fun report() = runOnUiThread {
+                statusView.visibility = View.VISIBLE
+                statusView.text = msg
             }
+
+            // Шаг 1: DNS отдельно с жёстким таймаутом — обычные таймауты его не ловят
+            msg += "Шаг 1: ищем «$host» в DNS…"
+            report()
+
+            val pool = java.util.concurrent.Executors.newSingleThreadExecutor()
+            val dnsFuture = pool.submit(java.util.concurrent.Callable {
+                java.net.InetAddress.getByName(host)
+            })
+            val addr = try {
+                dnsFuture.get(8, java.util.concurrent.TimeUnit.SECONDS)
+            } catch (e: Exception) {
+                dnsFuture.cancel(true)
+                null
+            } finally {
+                pool.shutdownNow()
+            }
+
+            if (addr == null) {
+                msg = "Проверка потока:\nDNS не отвечает ($host).\n" +
+                      "Сервер потока недоступен с твоей сети — канал не запустится, пока сеть не пропустит этот адрес"
+                report()
+                return@launch
+            }
+            msg = msg.replace("ищем «$host» в DNS…", "DNS ок: $host → ${addr.hostAddress}")
+            report()
+
+            // Шаг 2: плейлист
+            msg += "\nШаг 2: запрашиваем плейлист…"
+            report()
+
+            fun open(u: String): java.net.HttpURLConnection {
+                val c = java.net.URL(u).openConnection() as java.net.HttpURLConnection
+                c.connectTimeout = 6000
+                c.readTimeout = 6000
+                c.instanceFollowRedirects = true
+                if (userAgent.isNotEmpty()) c.setRequestProperty("User-Agent", userAgent)
+                if (currentReferer.isNotEmpty()) c.setRequestProperty("Referer", currentReferer)
+                if (cookies.isNotEmpty()) c.setRequestProperty("Cookie", cookies)
+                return c
+            }
+
+            val c1 = try { open(streamUrl) } catch (e: Exception) {
+                msg += "\nПодключение не удалось: ${e.message?.take(70) ?: e.javaClass.simpleName}"
+                report()
+                return@launch
+            }
+            val code = try { c1.responseCode } catch (e: Exception) {
+                msg += "\nПлейлист не отвечает: ${e.message?.take(70) ?: e.javaClass.simpleName}"
+                report()
+                return@launch
+            }
+            val body = if (code in 200..299)
+                c1.inputStream.bufferedReader().readText() else ""
+            c1.disconnect()
+            msg = msg.replace("запрашиваем плейлист…", "плейлист HTTP $code")
+            if (code != 200) { report(); return@launch }
+
+            val variants = body.lines().filter {
+                val t = it.trim()
+                t.isNotEmpty() && !t.startsWith("#") && t.contains(".m3u8")
+            }
+            if (variants.isEmpty()) {
+                msg += "\nВариантов нет — плейлист медиа, пробую воспроизведение"
+                report()
+                return@launch
+            }
+            val v0 = variants.first().trim()
+            val vUrl = try {
+                java.net.URL(java.net.URL(streamUrl), v0).toString()
+            } catch (e: Exception) { v0 }
+            msg += "\nШаг 3: вариант ${vUrl.take(100)}…"
+            report()
+
+            val c2 = open(vUrl)
+            val code2 = try { c2.responseCode } catch (e: Exception) {
+                msg += "\nВариант не отвечает: ${e.message?.take(70) ?: e.javaClass.simpleName}"
+                report()
+                return@launch
+            }
+            val body2 = if (code2 in 200..299)
+                c2.inputStream.bufferedReader().readText() else ""
+            c2.disconnect()
+            msg += " → HTTP $code2"
+            if (code2 != 200) { report(); return@launch }
+
+            val seg = body2.lines().firstOrNull {
+                val t = it.trim()
+                t.isNotEmpty() && !t.startsWith("#") &&
+                    (t.contains(".ts") || t.contains(".mp4") || t.contains(".m4s"))
+            }
+            if (seg == null) {
+                msg += "\nСегментов не найдено"
+                report()
+                return@launch
+            }
+            val segUrl = try {
+                java.net.URL(java.net.URL(vUrl), seg.trim()).toString()
+            } catch (e: Exception) { seg.trim() }
+            msg += "\nШаг 4: сегмент ${segUrl.take(100)}…"
+            report()
+
+            val c3 = open(segUrl)
+            val code3 = try { c3.responseCode } catch (e: Exception) {
+                msg += "\nСегмент не отвечает: ${e.message?.take(70) ?: e.javaClass.simpleName}"
+                report()
+                return@launch
+            }
+            var bytes = 0
+            if (code3 in 200..299) {
+                try { c3.inputStream.use { s -> bytes = s.read(ByteArray(1024)) } }
+                catch (e: Exception) { /* данные не пошли */ }
+            }
+            c3.disconnect()
+            msg += " → HTTP $code3, данные: ${if (bytes > 0) "есть" else "пусто"}"
+            if (code3 == 200 && bytes > 0) {
+                msg += "\nСеть в порядке — если плеер молчит, виноват фильтр рекламы"
+            }
+            report()
         }
     }
 
@@ -555,4 +604,3 @@ class PlayerActivity : AppCompatActivity() {
         player = null
     }
 }
-
