@@ -106,7 +106,8 @@ class WebViewActivity : AppCompatActivity() {
                 clickAttempts = 0
                 loginBtn.text = "Эфир"
                 val host = android.net.Uri.parse(originalUrl).host ?: ""
-                if (webView.url == null || !webView.url.contains(host)) {
+                val current = webView.url
+                if (current.isNullOrEmpty() || !current.contains(host)) {
                     webView.loadUrl("https://$host/")
                 }
             }
