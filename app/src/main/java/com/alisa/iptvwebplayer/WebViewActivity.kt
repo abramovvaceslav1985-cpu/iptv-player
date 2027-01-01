@@ -6,6 +6,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.view.Gravity
+import android.view.KeyEvent
 import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.WebResourceError
@@ -72,6 +73,15 @@ class WebViewActivity : AppCompatActivity() {
         ))
 
         setContentView(frame)
+
+        // Кнопка должна ловить пульт, а не сайт под ней
+        loginBtn.isFocusable = true
+        loginBtn.isFocusableInTouchMode = true
+        loginBtn.setBackgroundColor(0xFF888888.toInt())
+        loginBtn.setTextColor(Color.WHITE)
+        loginBtn.setOnFocusChangeListener { v, hasFocus ->
+            v.setBackgroundColor(if (hasFocus) 0xFF0066FF.toInt() else 0xFF888888.toInt())
+        }
 
         CookieManager.getInstance().setAcceptCookie(true)
         CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true)
@@ -178,6 +188,11 @@ class WebViewActivity : AppCompatActivity() {
         pageUrl = target
         webView.loadUrl(target)
 
+        // Даём сайту успеть забрать фокус и возвращаем его кнопке
+        handler.postDelayed({
+            if (!isFinishing) loginBtn.requestFocus()
+        }, 700)
+
         if (!loginFlow) {
             handler.postDelayed({
                 if (!streamFound && !isFinishing && !loginMode) {
@@ -188,6 +203,27 @@ class WebViewActivity : AppCompatActivity() {
                 }
             }, 20_000)
         }
+    }
+
+    override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
+        if (loginMode) {
+            // «Вверх» на пульте — подсветить кнопку, «Вниз» — вернуть управление странице
+            when (keyCode) {
+                KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_CHANNEL_UP -> {
+                    if (!loginBtn.hasFocus()) {
+                        loginBtn.requestFocus()
+                        return true
+                    }
+                }
+                KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_CHANNEL_DOWN -> {
+                    if (loginBtn.hasFocus()) {
+                        webView.requestFocus()
+                        return true
+                    }
+                }
+            }
+        }
+        return super.onKeyDown(keyCode, event)
     }
 
     private fun tryClickPlay(view: WebView) {
