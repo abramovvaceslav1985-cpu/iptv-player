@@ -157,9 +157,7 @@ class PlayerActivity : AppCompatActivity() {
         if (url.isNullOrBlank()) return
 
         // Pseudo-link: channel needs a fresh token - go through the interceptor again
-               if (url.startsWith("page://", true) || url.startsWith("limehd://", true) || url.startsWith("rutele://", true) || url.startsWith("login://", true)) {
-
-
+        if (url.startsWith("page://", true) || url.startsWith("limehd://", true) || url.startsWith("rutele://", true) || url.startsWith("login://", true)) {
             val i = Intent(this, WebViewActivity::class.java)
                 .putExtra("url", url)
                 .putExtra("index", currentIndex)
@@ -182,10 +180,14 @@ class PlayerActivity : AppCompatActivity() {
         topBar?.visibility = View.GONE
         uiHandler.removeCallbacks(hideMenuRunnable)
 
-        if (isPages.getOrElse(currentIndex) { false }) {
-            resolveAndPlay(url)
-        } else {
-            playDirect(url, referer)
+        try {
+            if (isPages.getOrElse(currentIndex) { false }) {
+                resolveAndPlay(url)
+            } else {
+                playDirect(url, referer)
+            }
+        } catch (e: Exception) {
+            showError("Сбой запуска канала: ${e.message ?: e.javaClass.simpleName}")
         }
     }
 
@@ -197,15 +199,20 @@ class PlayerActivity : AppCompatActivity() {
         titleView.visibility = View.VISIBLE
 
         lifecycleScope.launch {
-            val stream = StreamCache.get(pageUrl) ?: resolver.resolve(pageUrl)
-            isLoadingStream = false
-            titleView.visibility = View.GONE
-            if (stream != null) {
-                StreamCache.put(pageUrl, stream)
-                playDirect(stream.url, stream.referer)
-            } else {
-                Toast.makeText(this@PlayerActivity, "Не удалось получить поток, пробуем следующий канал", Toast.LENGTH_SHORT).show()
-                switchBy(currentIndex + 1)
+            try {
+                val stream = StreamCache.get(pageUrl) ?: resolver.resolve(pageUrl)
+                isLoadingStream = false
+                titleView.visibility = View.GONE
+                if (stream != null) {
+                    StreamCache.put(pageUrl, stream)
+                    playDirect(stream.url, stream.referer)
+                } else {
+                    showError("Не удалось получить поток: канал отвечает без видео")
+                }
+            } catch (e: Exception) {
+                isLoadingStream = false
+                titleView.visibility = View.GONE
+                showError("Сбой получения потока: ${e.message ?: e.javaClass.simpleName}")
             }
         }
     }
@@ -256,7 +263,7 @@ class PlayerActivity : AppCompatActivity() {
                 if (state == Player.STATE_READY) retryCount = 0
             }
             override fun onPlayerError(error: PlaybackException) {
-                runOnUiThread { handleError() }
+                runOnUiThread { handleError(error) }
             }
         })
         // Восстанавливаем выбранный потолок качества у нового плеера
@@ -264,24 +271,34 @@ class PlayerActivity : AppCompatActivity() {
         return p
     }
 
-    private fun handleError() {
+    private fun handleError(error: PlaybackException? = null) {
         val url = urls.getOrNull(currentIndex) ?: return
+        val cause = error?.cause?.message ?: error?.errorCodeName ?: "неизвестная ошибка"
         if (isPages.getOrElse(currentIndex) { false }) {
             if (retryCount < 2) {
                 retryCount++
                 StreamCache.invalidate(url)
                 resolveAndPlay(url)
             } else {
-                switchBy(currentIndex + 1)
+                showError("Канал не воспроизводится: $cause")
             }
         } else {
             if (retryCount < 1) {
                 retryCount++
                 playDirect(url, currentReferer)
             } else {
-                switchBy(currentIndex + 1)
+                showError("Канал не воспроизводится: $cause")
             }
         }
+    }
+
+    private fun showError(text: String) {
+        // Вместо тихого перехода к следующему каналу показываем причину крупно
+        titleView.text = text
+        titleView.textSize = 20f
+        titleView.setBackgroundColor(0xCC770000.toInt())
+        titleView.visibility = View.VISIBLE
+        Toast.makeText(this, text, Toast.LENGTH_LONG).show()
     }
 
     // ===== Меню качества =====
@@ -399,4 +416,5 @@ class PlayerActivity : AppCompatActivity() {
         player = null
     }
 }
+
 
