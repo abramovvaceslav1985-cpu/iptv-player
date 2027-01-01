@@ -142,8 +142,11 @@ class WebViewActivity : AppCompatActivity() {
                 val url = request.url.toString()
                 val low = url.lowercase()
 
-                if (!waitingLogin && !streamFound && low.contains(".m3u8") && !low.contains(".ts")
-                    && !low.contains("chunklist") || !waitingLogin && !streamFound && low.contains(".mpd")
+                // Ловим любой HLS/DASH-плейлист без мусорных слов.
+                // "chunklist" больше не отсекаем: если сайт отдаёт эфир
+                // сразу через вариантный список, мастер может не прийти вовсе.
+                if (!waitingLogin && !streamFound &&
+                    (low.contains(".m3u8") || low.contains(".mpd"))
                 ) {
                     if (junkWords.none { low.contains(it) }) {
                         streamFound = true
@@ -294,7 +297,14 @@ class WebViewActivity : AppCompatActivity() {
 
     private fun playStream(url: String, headers: Map<String, String>) {
         val siteUrl = webView.url ?: pageUrl
-        val cookies = CookieManager.getInstance().getCookie(siteUrl) ?: ""
+
+        // Куки берём для домена ПОТОКА, а не страницы: именно их проверяет CDN.
+        val streamCookies = CookieManager.getInstance().getCookie(url) ?: ""
+        val cookies = if (streamCookies.isNotEmpty()) streamCookies
+                      else CookieManager.getInstance().getCookie(siteUrl) ?: ""
+        // Если в самом перехваченном запросе ехала кука — она приоритетнее всего
+        val requestCookie = headers["Cookie"]
+        val finalCookies = requestCookie ?: cookies
 
         StreamCache.put(
             pageUrl,
@@ -309,7 +319,7 @@ class WebViewActivity : AppCompatActivity() {
         i.putExtra("url", url)
         i.putExtra("referer", headers["Referer"] ?: pageUrl)
         i.putExtra("user_agent", webView.settings.userAgentString)
-        if (cookies.isNotEmpty()) i.putExtra("cookies", cookies)
+        if (finalCookies.isNotEmpty()) i.putExtra("cookies", finalCookies)
         intent.getStringArrayListExtra("urls")?.let { i.putStringArrayListExtra("urls", it) }
         intent.getStringArrayListExtra("names")?.let { i.putStringArrayListExtra("names", it) }
         intent.getIntegerArrayListExtra("isPages")?.let { i.putIntegerArrayListExtra("isPages", it) }
@@ -329,3 +339,4 @@ class WebViewActivity : AppCompatActivity() {
         super.onDestroy()
     }
 }
+
