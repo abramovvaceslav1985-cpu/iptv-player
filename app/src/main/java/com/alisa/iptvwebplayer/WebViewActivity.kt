@@ -17,6 +17,8 @@ class WebViewActivity : AppCompatActivity() {
     private var streamFound = false
     private val handler = Handler(Looper.getMainLooper())
     private var pageUrl: String = ""
+    private var clickAttempts = 0
+    private var iframeLoaded = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -47,11 +49,15 @@ class WebViewActivity : AppCompatActivity() {
                         || low.contains(".mpd")
                 if (!streamFound && isPlaylist) {
                     streamFound = true
-                    // Заголовки запроса нужны для потоков с проверкой Referer
                     val headers = HashMap(request.requestHeaders)
                     runOnUiThread { playStream(url, headers) }
                 }
                 return super.shouldInterceptRequest(view, request)
+            }
+
+            override fun onPageFinished(view: WebView, url: String) {
+                super.onPageFinished(view, url)
+                if (!streamFound) tryClickPlay(view)
             }
         }
 
@@ -85,8 +91,38 @@ class WebViewActivity : AppCompatActivity() {
         }, 20_000)
     }
 
+    private fun tryClickPlay(view: WebView) {
+        val js = """
+            (function(){
+              var out = '';
+              var v = document.querySelector('video');
+              if (v) { try { v.muted = true; v.play(); } catch(e) {} }
+              else {
+                var btn = document.querySelector('.vjs-big-play-button, .jw-icon-display, [class*="big-play"], button[class*="play" i], div[class*="play" i]');
+                if (btn) btn.click();
+                var f = document.querySelector('iframe');
+                if (f && f.src && f.src.indexOf('http') === 0) out = f.src;
+              }
+              return out;
+            })();
+        """.trimIndent()
+
+        view.evaluateJavascript(js) { result ->
+            // Если видео спрятано в iframe - один раз заходим прямо в него
+            val src = result?.trim('"')
+            if (!src.isNullOrEmpty() && src != "null" && src != view.url && !iframeLoaded) {
+                iframeLoaded = true
+                view.loadUrl(src)
+                return@evaluateJavascript
+            }
+            clickAttempts++
+            if (clickAttempts < 15 && !streamFound && !isFinishing) {
+                handler.postDelayed({ if (!streamFound && !isFinishing) tryClickPlay(view) }, 1200)
+            }
+        }
+    }
+
     private fun playStream(url: String, headers: Map<String, String>) {
-        // Куки — с домена текущей страницы, а не жёстко с одного сайта
         val siteUrl = webView.url ?: pageUrl
         val cookies = CookieManager.getInstance().getCookie(siteUrl) ?: ""
 
@@ -105,7 +141,6 @@ class WebViewActivity : AppCompatActivity() {
         i.putExtra("referer", headers["Referer"] ?: pageUrl)
         i.putExtra("user_agent", webView.settings.userAgentString)
         if (cookies.isNotEmpty()) i.putExtra("cookies", cookies)
-        // Передаём список каналов - кнопки prev/next продолжат работать
         intent.getStringArrayListExtra("urls")?.let { i.putStringArrayListExtra("urls", it) }
         intent.getStringArrayListExtra("names")?.let { i.putStringArrayListExtra("names", it) }
         intent.getIntegerArrayListExtra("isPages")?.let { i.putIntegerArrayListExtra("isPages", it) }
@@ -125,11 +160,6 @@ class WebViewActivity : AppCompatActivity() {
     }
 }
 
-
-   
-             
-
-      
 
      
 
