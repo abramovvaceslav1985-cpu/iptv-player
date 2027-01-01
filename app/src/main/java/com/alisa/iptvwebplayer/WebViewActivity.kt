@@ -19,6 +19,7 @@ import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.TextView
 import android.widget.Toast
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 
 class WebViewActivity : AppCompatActivity() {
@@ -34,8 +35,7 @@ class WebViewActivity : AppCompatActivity() {
     private var clickAttempts = 0
     private var iframeLoaded = false
     private var originalUrl: String = ""
-    private var loginMode = false
-    private var loginFlow = false
+    private var waitingLogin = false
 
     // Слова в адресе, по которым отсекаем рекламные и служебные плейлисты
     private val junkWords = listOf(
@@ -43,6 +43,31 @@ class WebViewActivity : AppCompatActivity() {
         "analytic", "doubleclick", "googlesyndication", "serving", "tracker",
         "imosaic", "pixel"
     )
+
+    // Ждём результат экрана входа: куки уже сохранены системой, просто идём за потоком
+    private val loginLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == RESULT_OK) {
+            waitingLogin = false
+            streamFound = false
+            clickAttempts = 0
+            loginBtn.visibility = View.VISIBLE
+            statusView.visibility = View.VISIBLE
+            statusView.text = "Вход выполнен. Открываем эфир…"
+            handler.postDelayed({
+                if (!isFinishing) {
+                    webView.loadUrl(pageUrl)
+                    handler.postDelayed({
+                        if (!streamFound && !isFinishing) tryClickPlay(webView)
+                    }, 1500)
+                }
+            }, 600)
+        } else {
+            // Пользователь вышел из окна входа кнопкой «Назад»
+            finish()
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -97,6 +122,7 @@ class WebViewActivity : AppCompatActivity() {
         loginBtn.setOnFocusChangeListener { v, hasFocus ->
             v.setBackgroundColor(if (hasFocus) 0xFF0066FF.toInt() else 0xFF888888.toInt())
         }
+        loginBtn.setOnClickListener { openLogin() }
 
         CookieManager.getInstance().setAcceptCookie(true)
         CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true)
@@ -116,8 +142,8 @@ class WebViewActivity : AppCompatActivity() {
                 val url = request.url.toString()
                 val low = url.lowercase()
 
-                if (!loginMode && !streamFound && low.contains(".m3u8") && !low.contains(".ts")
-                    && !low.contains("chunklist") || !loginMode && !streamFound && low.contains(".mpd")
+                if (!waitingLogin && !streamFound && low.contains(".m3u8") && !low.contains(".ts")
+                    && !low.contains("chunklist") || !waitingLogin && !streamFound && low.contains(".mpd")
                 ) {
                     if (junkWords.none { low.contains(it) }) {
                         streamFound = true
@@ -131,12 +157,7 @@ class WebViewActivity : AppCompatActivity() {
             override fun onPageFinished(view: WebView, url: String) {
                 super.onPageFinished(view, url)
                 errView.visibility = View.GONE
-                if (loginFlow) {
-                    runOnUiThread {
-                        statusView.visibility = View.VISIBLE
-                        statusView.text = "Ты в окне входа. Заполни форму и войди, затем жми «Эфир»"
-                    }
-                } else if (!streamFound) {
+                if (!waitingLogin && !streamFound) {
                     runOnUiThread {
                         statusView.visibility = View.VISIBLE
                         statusView.text = "Страница загружена, ловим поток…"
@@ -151,7 +172,6 @@ class WebViewActivity : AppCompatActivity() {
                 error: WebResourceError
             ) {
                 // Красный экран — только если не грузится сама страница.
-                // Сбои рекламных доменов в фоне игнорируем, они не мешают работе.
                 if (!request.isForMainFrame) return
                 val msg = "Ошибка: ${error.description} (код ${error.errorCode})\nАдрес: ${request.url}"
                 runOnUiThread {
@@ -162,45 +182,19 @@ class WebViewActivity : AppCompatActivity() {
             }
         }
 
-        loginBtn.setOnClickListener {
-            if (loginFlow) {
-                // Отдельный вход: логин сделан, завершаем — куки уже сохранены
-                Toast.makeText(this, "Куки сохранены. Теперь включи канал из плейлиста", Toast.LENGTH_LONG).show()
-                finish()
-            } else if (loginMode) {
-                // Выходим из режима входа: снова ловим эфир
-                loginMode = false
-                streamFound = false
-                clickAttempts = 0
-                loginBtn.text = "Войти на сайт"
-                handler.postDelayed({
-                    if (!streamFound && !isFinishing) tryClickPlay(webView)
-                }, 1200)
-            } else {
-                // Режим входа: перехват и кликер выключены, управляем страницей сами
-                loginMode = true
-                streamFound = false
-                clickAttempts = 0
-                loginBtn.text = "Эфир"
-                val host = android.net.Uri.parse(originalUrl).host ?: ""
-                val current = webView.url
-                if (current.isNullOrEmpty() || !current.contains(host)) {
-                    webView.loadUrl("https://$host/")
-                }
-            }
-        }
-
         var target = intent.getStringExtra("url") ?: ""
         if (target.isEmpty()) { finish(); return }
 
         if (target.startsWith("login://", true)) {
-            // Отдельный вход на сайт: открываем главную страницу в замороженном режиме
-            loginFlow = true
-            loginMode = true
-            loginBtn.text = "Эфир"
+            // Отдельный вход: открываем экран входа, страницу эфира грузим после
             val raw = target.removePrefix("login://").trimStart('/').takeWhile { it != '/' && it != '?' }
             val host = if (raw.isNotEmpty() && raw.contains('.')) raw else "limehd.tv"
-            target = "https://$host/"
+            originalUrl = "https://$host/"
+            pageUrl = originalUrl
+            waitingLogin = true
+            loginBtn.visibility = View.GONE
+            openLogin()
+            return
         } else if (target.startsWith("page://", true)) {
             target = target.removePrefix("page://").trimStart('/')
             if (!target.startsWith("http")) target = "https://$target"
@@ -216,46 +210,29 @@ class WebViewActivity : AppCompatActivity() {
         pageUrl = target
         webView.loadUrl(target)
 
-        // Даём сайту успеть забрать фокус и возвращаем его кнопке
         handler.postDelayed({
-            if (!isFinishing && loginFlow) loginBtn.requestFocus()
-        }, 700)
+            if (!streamFound && !isFinishing && !waitingLogin) {
+                Toast.makeText(
+                    this, "Поток не найден. Попробуйте «Войти на сайт».",
+                    Toast.LENGTH_LONG
+                ).show()
+            }
+        }, 20_000)
+    }
 
-        if (!loginFlow) {
-            handler.postDelayed({
-                if (!streamFound && !isFinishing && !loginMode) {
-                    Toast.makeText(
-                        this, "Поток не найден. Попробуйте «Войти на сайт».",
-                        Toast.LENGTH_LONG
-                    ).show()
-                }
-            }, 20_000)
-        }
+    private fun openLogin() {
+        if (isFinishing) return
+        val i = Intent(this, LimeLoginActivity::class.java)
+        i.putExtra("url", originalUrl.ifEmpty { "https://limehd.tv/" })
+        loginLauncher.launch(i)
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
-        if (loginMode) {
-            // «Вверх» на пульте — подсветить кнопку, «Вниз» — вернуть управление странице
-            when (keyCode) {
-                KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_CHANNEL_UP -> {
-                    if (!loginBtn.hasFocus()) {
-                        loginBtn.requestFocus()
-                        return true
-                    }
-                }
-                KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_CHANNEL_DOWN -> {
-                    if (loginBtn.hasFocus()) {
-                        webView.requestFocus()
-                        return true
-                    }
-                }
-            }
-        }
         return super.onKeyDown(keyCode, event)
     }
 
     private fun tryClickPlay(view: WebView) {
-        if (loginMode || streamFound || isFinishing) return
+        if (waitingLogin || streamFound || isFinishing) return
 
         val js = """
             (function(){
@@ -274,7 +251,7 @@ class WebViewActivity : AppCompatActivity() {
 
         view.evaluateJavascript(js) { result ->
             val src = result?.trim('"')
-            if (!loginMode && !streamFound && !src.isNullOrEmpty() && src != "null"
+            if (!waitingLogin && !streamFound && !src.isNullOrEmpty() && src != "null"
                 && src != view.url && !iframeLoaded
             ) {
                 iframeLoaded = true
@@ -286,9 +263,9 @@ class WebViewActivity : AppCompatActivity() {
                 statusView.visibility = View.VISIBLE
                 statusView.text = "Ловим поток… попытка $clickAttempts из 15"
             }
-            if (clickAttempts < 15 && !streamFound && !loginMode && !isFinishing) {
+            if (clickAttempts < 15 && !streamFound && !waitingLogin && !isFinishing) {
                 handler.postDelayed({ tryClickPlay(view) }, 1200)
-            } else if (!streamFound && !loginMode && !isFinishing) {
+            } else if (!streamFound && !waitingLogin && !isFinishing) {
                 diagnose(view)
             }
         }
@@ -342,12 +319,8 @@ class WebViewActivity : AppCompatActivity() {
     }
 
     override fun onBackPressed() {
-        if (loginMode) {
-            // В режиме входа «Назад» не выбрасывает из окна — чтобы не потерять форму
-            if (webView.canGoBack()) webView.goBack()
-        } else {
-            if (webView.canGoBack()) webView.goBack() else super.onBackPressed()
-        }
+        if (waitingLogin) { super.onBackPressed(); return }
+        if (webView.canGoBack()) webView.goBack() else super.onBackPressed()
     }
 
     override fun onDestroy() {
