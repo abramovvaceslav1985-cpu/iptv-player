@@ -18,6 +18,7 @@ class WebViewActivity : AppCompatActivity() {
     private val handler = Handler(Looper.getMainLooper())
     private var pendingUrl: String? = null
     private var pendingHeaders: MutableMap<String, String> = mutableMapOf()
+    private var pageUrl: String = ""
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -44,8 +45,8 @@ class WebViewActivity : AppCompatActivity() {
                 val low = url.lowercase()
 
                 // Ловим только плейлист, не сегменты потока
-                val isPlaylist = low.contains(".m3u8") && !low.contains(".ts") ||
-                        low.contains(".mpd")
+                val isPlaylist = low.contains(".m3u8") && !low.contains(".ts") && !low.contains("chunklist")
+                        || low.contains(".mpd")
                 if (!streamFound && isPlaylist) {
                     streamFound = true
                     // Заголовки запроса нужны для потоков с проверкой Referer
@@ -56,7 +57,8 @@ class WebViewActivity : AppCompatActivity() {
             }
         }
 
-        var target = intent.getStringExtra("url") ?: "https://fonmusic.ru"
+        var target = intent.getStringExtra("url") ?: ""
+        if (target.isEmpty()) { finish(); return }
 
         // Псевдо-ссылки из плейлиста превращаем в адреса сайтов
         if (target.startsWith("limehd://", true)) {
@@ -64,6 +66,7 @@ class WebViewActivity : AppCompatActivity() {
             target = "https://limehd.tv/channel/$slug"
         }
 
+        pageUrl = target
         webView.loadUrl(target)
 
         // 20 секунд на поиск потока - потом честно выходим
@@ -79,16 +82,29 @@ class WebViewActivity : AppCompatActivity() {
     }
 
     private fun playStream(url: String, headers: Map<String, String>) {
-        // Куки сессии - обязательны для Lime HD: поток привязан к аккаунту
-        val cookies = CookieManager.getInstance().getCookie("https://limehd.tv") ?: ""
+        // Куки — с домена текущей страницы, а не жёстко с одного сайта
+        val siteUrl = webView.url ?: pageUrl
+        val cookies = CookieManager.getInstance().getCookie(siteUrl) ?: ""
+
+        // Кэшируем добытый поток: повторное включение канала будет мгновенным
+        StreamCache.put(
+            pageUrl,
+            ResolvedStream(
+                url = url,
+                referer = headers["Referer"] ?: pageUrl,
+                expiresAt = System.currentTimeMillis() + 3 * 3600_000L
+            )
+        )
+
         val i = Intent(this, PlayerActivity::class.java)
         i.putExtra("url", url)
-        i.putExtra("referer", headers["Referer"] ?: webView.url ?: "")
+        i.putExtra("referer", headers["Referer"] ?: pageUrl)
         i.putExtra("user_agent", webView.settings.userAgentString)
         if (cookies.isNotEmpty()) i.putExtra("cookies", cookies)
         // Передаём список каналов - кнопки prev/next продолжат работать
         intent.getStringArrayListExtra("urls")?.let { i.putStringArrayListExtra("urls", it) }
         intent.getStringArrayListExtra("names")?.let { i.putStringArrayListExtra("names", it) }
+        intent.getIntegerArrayListExtra("isPages")?.let { i.putIntegerArrayListExtra("isPages", it) }
         i.putExtra("index", intent.getIntExtra("index", 0))
         startActivity(i)
         finish()
