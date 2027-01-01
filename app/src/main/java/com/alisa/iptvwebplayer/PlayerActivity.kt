@@ -157,7 +157,8 @@ class PlayerActivity : AppCompatActivity() {
         if (url.isNullOrBlank()) return
 
         // Pseudo-link: channel needs a fresh token - go through the interceptor again
-        if (url.startsWith("page://", true) || url.startsWith("limehd://", true) || url.startsWith("rutele://", true)) {
+               if (url.startsWith("page://", true) || url.startsWith("limehd://", true) || url.startsWith("rutele://", true) || url.startsWith("login://", true)) {
+
 
             val i = Intent(this, WebViewActivity::class.java)
                 .putExtra("url", url)
