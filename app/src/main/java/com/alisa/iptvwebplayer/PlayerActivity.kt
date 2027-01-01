@@ -45,6 +45,7 @@ class PlayerActivity : AppCompatActivity() {
 
     private var playerView: PlayerView? = null
     private lateinit var titleView: TextView
+    private lateinit var statusView: TextView
     private val adKeywords = mutableListOf<String>()
 
     private var topBar: View? = null
@@ -105,12 +106,24 @@ class PlayerActivity : AppCompatActivity() {
         titleView.setBackgroundColor(0x88000000.toInt())
         titleView.setPadding(28, 16, 28, 16)
         titleView.textSize = 18f
-        // Название канала не показываем: плашка живёт только для статуса «получаем поток…»
         titleView.visibility = View.GONE
         container.addView(titleView, FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.WRAP_CONTENT,
             ViewGroup.LayoutParams.WRAP_CONTENT,
             Gravity.TOP or Gravity.START
+        ))
+
+        // Строка статуса внизу: видно, на каком шаге канал
+        statusView = TextView(this)
+        statusView.setTextColor(Color.WHITE)
+        statusView.setBackgroundColor(0x99000000.toInt())
+        statusView.setPadding(24, 12, 24, 12)
+        statusView.textSize = 14f
+        statusView.visibility = View.GONE
+        container.addView(statusView, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+            Gravity.BOTTOM or Gravity.START
         ))
 
         topBar = findViewById(R.id.topBar)
@@ -153,6 +166,13 @@ class PlayerActivity : AppCompatActivity() {
         return null
     }
 
+    private fun setStatus(text: String) {
+        runOnUiThread {
+            statusView.visibility = View.VISIBLE
+            statusView.text = text
+        }
+    }
+
     private fun playCurrent(url: String?) {
         if (url.isNullOrBlank()) return
 
@@ -172,11 +192,9 @@ class PlayerActivity : AppCompatActivity() {
             return
         }
 
-        // Название канала в углу больше не показываем
         titleView.visibility = View.GONE
         retryCount = 0
 
-        // При смене канала меню прячем
         topBar?.visibility = View.GONE
         uiHandler.removeCallbacks(hideMenuRunnable)
 
@@ -194,19 +212,18 @@ class PlayerActivity : AppCompatActivity() {
     private fun resolveAndPlay(pageUrl: String) {
         if (isLoadingStream) return
         isLoadingStream = true
-        // Показываем статус только пока ищем поток
-        titleView.text = "Получаем поток…"
-        titleView.visibility = View.VISIBLE
+        setStatus("Получаем поток с сайта… (шаг 1 из 3)")
 
         lifecycleScope.launch {
             try {
                 val stream = StreamCache.get(pageUrl) ?: resolver.resolve(pageUrl)
                 isLoadingStream = false
-                titleView.visibility = View.GONE
                 if (stream != null) {
                     StreamCache.put(pageUrl, stream)
+                    setStatus("Поток получен, подключаемся… (шаг 2 из 3)")
                     playDirect(stream.url, stream.referer)
                 } else {
+                    titleView.visibility = View.GONE
                     showError("Не удалось получить поток: канал отвечает без видео")
                 }
             } catch (e: Exception) {
@@ -260,13 +277,21 @@ class PlayerActivity : AppCompatActivity() {
         playerView?.player = p
         p.addListener(object : Player.Listener {
             override fun onPlaybackStateChanged(state: Int) {
-                if (state == Player.STATE_READY) retryCount = 0
+                when (state) {
+                    Player.STATE_READY -> {
+                        retryCount = 0
+                        statusView.visibility = View.GONE
+                        titleView.visibility = View.GONE
+                    }
+                    Player.STATE_BUFFERING -> setStatus("Загружаем поток… буферизация (шаг 3 из 3)")
+                    Player.STATE_IDLE -> setStatus("Плеер готов, поток ещё не запущен")
+                    Player.STATE_ENDED -> setStatus("Поток закончился")
+                }
             }
             override fun onPlayerError(error: PlaybackException) {
                 runOnUiThread { handleError(error) }
             }
         })
-        // Восстанавливаем выбранный потолок качества у нового плеера
         applyQuality(selectedMaxHeight)
         return p
     }
@@ -277,6 +302,7 @@ class PlayerActivity : AppCompatActivity() {
         if (isPages.getOrElse(currentIndex) { false }) {
             if (retryCount < 2) {
                 retryCount++
+                setStatus("Ошибка потока ($cause), пробуем ещё раз ($retryCount из 2)…")
                 StreamCache.invalidate(url)
                 resolveAndPlay(url)
             } else {
@@ -285,6 +311,7 @@ class PlayerActivity : AppCompatActivity() {
         } else {
             if (retryCount < 1) {
                 retryCount++
+                setStatus("Ошибка потока ($cause), пробуем ещё раз…")
                 playDirect(url, currentReferer)
             } else {
                 showError("Канал не воспроизводится: $cause")
@@ -293,7 +320,6 @@ class PlayerActivity : AppCompatActivity() {
     }
 
     private fun showError(text: String) {
-        // Вместо тихого перехода к следующему каналу показываем причину крупно
         titleView.text = text
         titleView.textSize = 20f
         titleView.setBackgroundColor(0xCC770000.toInt())
