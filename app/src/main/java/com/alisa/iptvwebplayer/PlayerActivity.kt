@@ -54,6 +54,10 @@ class PlayerActivity : AppCompatActivity() {
     private val uiHandler = Handler(Looper.getMainLooper())
     private val hideMenuRunnable = Runnable { topBar?.visibility = View.GONE }
 
+    // Сторож буферизации: если поток не стартует за 20 сек — показываем адрес
+    private val bufferingWatchdog = Runnable { showBufferTimeout() }
+    private var currentStreamUrl: String = ""
+
     private val adListener = object : AdFilteringDataSource.Listener {
         override fun onAdRemoved(count: Int) {
             // silent
@@ -173,6 +177,19 @@ class PlayerActivity : AppCompatActivity() {
         }
     }
 
+    private fun showBufferTimeout() {
+        val host = try {
+            val u = android.net.Uri.parse(currentStreamUrl)
+            "${u.host}${u.path ?: ""}"
+        } catch (e: Exception) { currentStreamUrl }
+        setStatus(
+            "Буферизация не завершена за 20 сек.\n" +
+            "Адрес потока: ${host.take(120)}\n" +
+            "Referer: ${currentReferer.take(80)}\n" +
+            "Кук передано: ${if (cookies.isEmpty()) 0 else cookies.split(";").size}"
+        )
+    }
+
     private fun playCurrent(url: String?) {
         if (url.isNullOrBlank()) return
 
@@ -246,6 +263,7 @@ class PlayerActivity : AppCompatActivity() {
 
         p.stop()
         p.clearMediaItems()
+        currentStreamUrl = url
         p.setMediaItem(MediaItem.fromUri(url))
         p.prepare()
         p.playWhenReady = true
@@ -280,10 +298,15 @@ class PlayerActivity : AppCompatActivity() {
                 when (state) {
                     Player.STATE_READY -> {
                         retryCount = 0
+                        uiHandler.removeCallbacks(bufferingWatchdog)
                         statusView.visibility = View.GONE
                         titleView.visibility = View.GONE
                     }
-                    Player.STATE_BUFFERING -> setStatus("Загружаем поток… буферизация (шаг 3 из 3)")
+                    Player.STATE_BUFFERING -> {
+                        setStatus("Загружаем поток… буферизация (шаг 3 из 3)")
+                        uiHandler.removeCallbacks(bufferingWatchdog)
+                        uiHandler.postDelayed(bufferingWatchdog, 20_000)
+                    }
                     Player.STATE_IDLE -> setStatus("Плеер готов, поток ещё не запущен")
                     Player.STATE_ENDED -> setStatus("Поток закончился")
                 }
@@ -297,6 +320,7 @@ class PlayerActivity : AppCompatActivity() {
     }
 
     private fun handleError(error: PlaybackException? = null) {
+        uiHandler.removeCallbacks(bufferingWatchdog)
         val url = urls.getOrNull(currentIndex) ?: return
         val cause = error?.cause?.message ?: error?.errorCodeName ?: "неизвестная ошибка"
         if (isPages.getOrElse(currentIndex) { false }) {
@@ -438,6 +462,7 @@ class PlayerActivity : AppCompatActivity() {
     override fun onDestroy() {
         super.onDestroy()
         uiHandler.removeCallbacks(hideMenuRunnable)
+        uiHandler.removeCallbacks(bufferingWatchdog)
         player?.release()
         player = null
     }
